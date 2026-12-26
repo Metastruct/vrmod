@@ -6,6 +6,12 @@
 #include <stdint.h>
 #include <limits.h>
 #include <errno.h>
+#include <stdlib.h>
+#include <atomic>
+#include <mutex>
+#include <thread>
+#include <chrono>
+#include <condition_variable>
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #include <Windows.h>
@@ -16,6 +22,8 @@
 #include <GL/gl.h>
 #include <sys/mman.h>
 #include <dlfcn.h>
+#include <link.h>
+#include <locale.h>
 #include <unistd.h>
 #endif
 #ifdef VRMOD_USE_SRANIPAL
@@ -271,6 +279,66 @@ void LuaPrint(GarrysMod::Lua::ILuaBase* LUA, const char* msg) {
     LUA->Pop(1);
 }
 
+#ifndef _WIN32
+int FindLoadedLibrary(struct dl_phdr_info* info, size_t, void* result) {
+    const char* names[] = { "/libvstdlib_client.so", "/libvstdlib.so" };
+    size_t len = strlen(info->dlpi_name);
+    for (int i = 0; i < 2; i++) {
+        size_t n = strlen(names[i]);
+        if (len >= n && strcmp(info->dlpi_name + len - n, names[i]) == 0) {
+            snprintf((char*)result, PATH_MAX, "%s", info->dlpi_name);
+            return 1;
+        }
+    }
+    return 0;
+}
+#endif
+
+// SetUnfocusedFpsLimit(number fps) returns the old limit, or nil if it could not be changed.
+// The desktop window is usually not focused in VR and the game then slows down to 20 fps.
+// Addons may not change that setting (fps_max_nofocus), so the module does it for them. It is
+// limited to this one setting on purpose, the block list protects players from servers.
+LUA_FUNCTION(SetUnfocusedFpsLimit) {
+#ifdef _WIN32
+    return 0;
+#else
+    // Parts of the engine's ConVar and ICvar that are used here (64-bit Linux)
+    const char* CONVAR = "fps_max_nofocus";
+    const int VTABLE_FINDVAR = 16, OFFSET_NAME = 24, OFFSET_ICONVAR = 48, OFFSET_STRING = 72;
+    int limit = (int)LUA->CheckNumber(1);
+    if (limit < 0)
+        limit = 0;
+    char path[PATH_MAX] = "";
+    if (!dl_iterate_phdr(FindLoadedLibrary, path))
+        return 0;
+    void* lib = dlopen(path, RTLD_NOW | RTLD_NOLOAD);
+    if (lib == NULL)
+        return 0;
+    typedef void* (*CreateInterfaceFn)(const char*, int*);
+    CreateInterfaceFn createInterface = (CreateInterfaceFn)dlsym(lib, "CreateInterface");
+    char* cvar = createInterface ? (char*)createInterface("VEngineCvar007", NULL) : NULL;
+    dlclose(lib);
+    if (cvar == NULL)
+        return 0;
+    typedef char* (*FindVarFn)(void*, const char*);
+    char* var = ((FindVarFn)(*(void***)cvar)[VTABLE_FINDVAR])(cvar, CONVAR);
+    if (var == NULL)
+        return 0;
+    const char* name = *(const char**)(var + OFFSET_NAME);
+    const char* value = *(const char**)(var + OFFSET_STRING);
+    if (name == NULL || strcmp(name, CONVAR) != 0 || value == NULL)
+        return 0;
+    double old = atof(value);
+    char text[16];
+    snprintf(text, sizeof(text), "%d", limit);
+    char* iconvar = var + OFFSET_ICONVAR;
+    typedef void (*SetValueFn)(void*, const char*);
+    ((SetValueFn)(*(void***)iconvar)[0])(iconvar, text);
+    LUA->PushNumber(old);
+    return 1;
+#endif
+}
+
 LUA_FUNCTION(GetVersion) {
     LUA->PushNumber(20);
     return 1;
@@ -281,20 +349,162 @@ LUA_FUNCTION(GetSemiVersion) {
     return 1;
 }
 
+#ifndef _WIN32
+// SteamVR's Linux client can only be started once per process: after VR_Shutdown
+// and a second VR_Init every OpenGL texture is rejected (InvalidTexture) and the
+// headset stays black. So leaving VR only pauses the connection and the next Init
+// reuses it. The module stays loaded across map changes for the same reason.
+std::mutex              g_pauseMutex;
+std::atomic<bool>       g_paused(false);
+std::atomic<unsigned>   g_pauseId(0);
+
+// Nothing else handles events while paused. If SteamVR quits, let go of it.
+void PausedThread(unsigned id) {
+    while (true) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(250));
+        std::lock_guard<std::mutex> lock(g_pauseMutex);
+        if (!g_paused || g_pauseId != id || g_pSystem == NULL)
+            return;
+        vr::VREvent_t event;
+        while (g_pSystem->PollNextEvent(&event, sizeof(event))) {
+            if (event.eventType == vr::VREvent_Quit) {
+                g_pSystem->AcknowledgeQuit_Exiting();
+                vr::VR_Shutdown();
+                g_pSystem = NULL;
+                g_paused = false;
+                return;
+            }
+        }
+    }
+}
+
+void PauseVR() {
+    std::lock_guard<std::mutex> lock(g_pauseMutex);
+    if (g_pSystem == NULL || g_paused)
+        return;
+    if (vr::VRCompositor())
+        vr::VRCompositor()->ClearLastSubmittedFrame();
+    g_paused = true;
+    std::thread(PausedThread, ++g_pauseId).detach();
+}
+
+// True if a paused connection was picked up again
+bool ResumeVR() {
+    std::lock_guard<std::mutex> lock(g_pauseMutex);
+    if (g_pSystem == NULL || !g_paused)
+        return false;
+    g_paused = false;
+    return true;
+}
+#endif
+
+// SteamVR hands trackers to the pose actions by the role set for them. Other runtimes
+// (xrizer on Monado) only list them as devices, so look the roles up in SteamVR's settings.
+typedef struct {
+    const char* role;
+    const char* poseName;
+    char        serial[64];
+} trackerRole;
+
+trackerRole g_trackerRoles[] = {
+    { "TrackerRole_Waist", "pose_waist", "" },
+    { "TrackerRole_LeftFoot", "pose_leftfoot", "" },
+    { "TrackerRole_RightFoot", "pose_rightfoot", "" },
+};
+
+#ifndef _WIN32
+// xrizer replaces SteamVR's vrclient.so with its own library
+bool IsXrizer() {
+    char path[PATH_MAX] = "", real[PATH_MAX];
+    uint32_t size = 0;
+    if (!vr::VR_GetRuntimePath(path, sizeof(path), &size))
+        return false;
+    strncat(path, "/bin/linux64/vrclient.so", sizeof(path) - strlen(path) - 1);
+    return realpath(path, real) != NULL && strstr(real, "xrizer") != NULL;
+}
+#endif
+
+void LoadTrackerRoles() {
+#ifndef _WIN32
+    const char* home = getenv("HOME");
+    if (home == NULL)
+        return;
+    const char* dirs[] = { ".steam/steam", ".local/share/Steam", ".steam/debian-installation" };
+    FILE* file = NULL;
+    for (int i = 0; i < 3 && file == NULL; i++) {
+        char path[PATH_MAX];
+        snprintf(path, sizeof(path), "%s/%s/config/steamvr.vrsettings", home, dirs[i]);
+        file = fopen(path, "r");
+    }
+    if (file == NULL)
+        return;
+    char line[512], serial[64], role[64];
+    while (fgets(line, sizeof(line), file)) {
+        const char* entry = strstr(line, "/vive_tracker");
+        if (entry == NULL || sscanf(entry, "/vive_tracker%63[^\"]\" : \"%63[^\"]\"", serial, role) != 2)
+            continue;
+        for (trackerRole& r : g_trackerRoles)
+            if (strcmp(r.role, role) == 0)
+                snprintf(r.serial, sizeof(r.serial), "%s", serial);
+    }
+    fclose(file);
+#endif
+}
+
+// Pose of the tracker that has the role for this pose action, false if there is none
+bool GetTrackerPoseByRole(const char* poseName, vr::TrackedDevicePose_t* pose) {
+    for (trackerRole& r : g_trackerRoles) {
+        if (r.serial[0] == 0 || strcmp(r.poseName, poseName) != 0)
+            continue;
+        for (vr::TrackedDeviceIndex_t i = 1; i < vr::k_unMaxTrackedDeviceCount; i++) {
+            if (!g_poses[i].bPoseIsValid || g_pSystem->GetTrackedDeviceClass(i) != vr::TrackedDeviceClass_GenericTracker)
+                continue;
+            char serial[64] = "";
+            g_pSystem->GetStringTrackedDeviceProperty(i, vr::Prop_SerialNumber_String, serial, sizeof(serial));
+            if (strcmp(serial, r.serial) == 0) {
+                *pose = g_poses[i];
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 LUA_FUNCTION(IsHMDPresent) {
+#ifdef _WIN32
     LUA->PushBool(vr::VR_IsHmdPresent());
+#else
+    // VR_IsHmdPresent runs lsusb, which Steam's Linux container does not have, so
+    // it reports no headset there. Init gives the real error if one is missing.
+    LUA->PushBool(vr::VR_IsHmdPresent() || vr::VR_IsRuntimeInstalled());
+#endif
     return 1;
 }
 
 LUA_FUNCTION(Init) {
+#ifndef _WIN32
+    if (!ResumeVR()) {
+#endif
     if (g_pSystem != NULL)
         LUA->ThrowError("Already initialized");
     vr::HmdError error = vr::VRInitError_None;
     g_pSystem = vr::VR_Init(&error, vr::VRApplication_Scene);
     if (error != vr::VRInitError_None)
         LUA->ThrowError(vr::VR_GetVRInitErrorAsEnglishDescription(error));
+#ifndef _WIN32
+    }
+#endif
     if (!vr::VRCompositor())
         LUA->ThrowError("VRCompositor failed");
+#ifndef _WIN32
+    // SteamVR 2.19 can get stuck on its first GPU timing buffers. It then leaks a fence and a
+    // file handle every frame and gets slower and slower. Explicit timing stopped that in a small
+    // test program, but NOT in the game (tested 2026-12-26), so this is not a working fix yet.
+    // Only for SteamVR: xrizer waits for SubmitExplicitTimingData in this mode.
+    if (!IsXrizer())
+        vr::VRCompositor()->SetExplicitTimingMode(vr::VRCompositorTimingMode_Explicit_RuntimePerformsPostPresentHandoff);
+#endif
+    LoadTrackerRoles();
     for(int i = 0; i < LuaRefIndex_Max; i++){
         LUA->CreateTable();
         g_luaRefs[i] = LUA->ReferenceCreate();
@@ -359,6 +569,22 @@ LUA_FUNCTION(SetActionManifest) {
 #endif
     if (snprintf(path, PATH_MAX, "%s/garrysmod/data/%s", currentDir, fileName) >= PATH_MAX)
         LUA->ThrowError("SetActionManifest path too long");
+#ifndef _WIN32
+    // The working directory is not always the game root on Linux. Fall back to
+    // the module's own location (garrysmod/lua/bin -> garrysmod/data).
+    if (access(path, R_OK) != 0) {
+        Dl_info info;
+        if (dladdr((void*)CreateTextureHook, &info) && info.dli_fname) {
+            const char* slash = strrchr(info.dli_fname, '/');
+            char alt[PATH_MAX];
+            if (slash && snprintf(alt, PATH_MAX, "%.*s/../../data/%s", (int)(slash - info.dli_fname), info.dli_fname, fileName) < PATH_MAX) {
+                char resolved[PATH_MAX];
+                if (realpath(alt, resolved) != NULL)
+                    memcpy(path, resolved, strlen(resolved) + 1);
+            }
+        }
+    }
+#endif
 
     // Debug: print resolved path so users can diagnose path issues
     char debugMsg[PATH_MAX + 64];
@@ -488,8 +714,19 @@ LUA_FUNCTION(GetDisplayInfo) {
     return 1;
 }
 
+void WaitForPoses();
+#ifndef _WIN32
+void WaitForFrames(int timeoutMs, bool forget);
+extern std::atomic<bool> g_threaded;
+#endif
+
 LUA_FUNCTION(UpdatePosesAndActions) {
-    vr::VRCompositor()->WaitGetPoses(g_poses, vr::k_unMaxTrackedDeviceCount, NULL, 0);
+#ifndef _WIN32
+    if (g_threaded)
+        WaitForFrames(100, false);
+    else
+#endif
+        WaitForPoses();
     g_pInput->UpdateActionState(g_activeActionSets, sizeof(vr::VRActiveActionSet_t), g_activeActionSetCount);
     return 0;
 }
@@ -503,9 +740,12 @@ LUA_FUNCTION(GetPoses) {
     for (int i = -1; i < g_actionCount; i++) {
         if (i != -1){
             if (g_actions[i].type == ActionType_Pose) {
+                memset(&poseActionData, 0, sizeof(poseActionData)); // stays untouched on an error
                 // Renamed from GetPoseActionData in IVRInput_006+ (identical parameters)
                 g_pInput->GetPoseActionDataRelativeToNow(g_actions[i].handle, vr::TrackingUniverseStanding, 0, &poseActionData, sizeof(poseActionData), vr::k_ulInvalidInputValueHandle);
                 pose = poseActionData.pose;
+                if (!pose.bPoseIsValid)
+                    GetTrackerPoseByRole(g_actions[i].name, &pose);
                 poseName = g_actions[i].name;
                 poseRef = g_actions[i].luaRefs[0];
             } else continue;
@@ -667,6 +907,186 @@ LUA_FUNCTION(SetSubmitTextureBounds) {
     return 0;
 }
 
+void SubmitEyes(int* errors) {
+    errors[0] = vr::VRCompositor()->Submit(vr::EVREye::Eye_Left, &g_vrTexture, &g_textureBoundsLeft);
+    errors[1] = vr::VRCompositor()->Submit(vr::EVREye::Eye_Right, &g_vrTexture, &g_textureBoundsRight);
+}
+
+void WaitForPoses() {
+    // The headset pose uses the compositor's tracking space, all others are standing
+    if (vr::VRCompositor()->GetTrackingSpace() != vr::TrackingUniverseStanding)
+        vr::VRCompositor()->SetTrackingSpace(vr::TrackingUniverseStanding);
+    vr::VRCompositor()->WaitGetPoses(g_poses, vr::k_unMaxTrackedDeviceCount, NULL, 0);
+}
+
+// Reports a rejected frame once per distinct error instead of failing silently
+void ReportSubmitErrors(GarrysMod::Lua::ILuaBase* LUA, const int* errors) {
+    static int lastError[2] = { 0, 0 };
+    for (int i = 0; i < 2; i++) {
+        if (errors[i] != vr::VRCompositorError_None && errors[i] != lastError[i]) {
+            char msg[128];
+            snprintf(msg, sizeof(msg), "[VRMod] Compositor rejected the %s eye image (error %d)", i ? "right" : "left", errors[i]);
+            LuaPrint(LUA, msg);
+        }
+#ifndef _WIN32
+        // One rejected frame is normal when VR starts again, a second of them is not
+        static int invalidFrames = 0;
+        if (i == 0) {
+            invalidFrames = errors[i] == vr::VRCompositorError_InvalidTexture ? invalidFrames + 1 : 0;
+            if (invalidFrames == 90)
+                LuaPrint(LUA, "[VRMod] SteamVR keeps rejecting the image. Restart Garry's Mod (needed after SteamVR was restarted)");
+        }
+#endif
+        if (errors[i] == vr::VRCompositorError_None && lastError[i] != 0 && i == 0)
+            LuaPrint(LUA, "[VRMod] Compositor accepts the image again");
+        lastError[i] = errors[i];
+    }
+}
+
+#ifndef _WIN32
+// Multicore rendering (gmod_mcore_test 1): Lua only queues the drawing, another thread of the
+// game does it later. Submitting from Lua would send an unfinished image, from a thread that
+// does not have the OpenGL context. The game shows the finished frame with SDL_GL_SwapWindow
+// on the thread that drew it, so that is where the image is submitted and where the wait for
+// the headset happens. Meanwhile the main thread already works on the next frame.
+//
+//   main thread      ... QueueFrame, draw both eyes | game logic of the next frame | UpdatePosesAndActions waits for the poses
+//   render thread                                   | draw, submit, swap, WaitGetPoses |
+//
+// Works the same without multicore rendering, there it is all one thread.
+//
+// Frames are shown in the order they were queued, so a count is enough to know which one a swap
+// belongs to: the main thread waits until none are left, and is then in step again after a stall.
+std::mutex              g_frameMutex;
+std::condition_variable g_frameChanged;
+int                     g_framesQueued = 0;             // protected by g_frameMutex
+bool                    g_frameBusy = false;            // protected by g_frameMutex, the render thread is using OpenVR
+unsigned int            g_swapCount = 0;                // protected by g_frameMutex
+std::atomic<bool>       g_threaded(false);
+std::atomic<bool>       g_threadSubmitted(false);
+int                     g_threadErrors[2] = { 0, 0 };   // written while g_frameBusy, read while not
+typedef void            (*SwapWindow_t)(void*);
+SwapWindow_t            g_swapWindow = NULL;
+
+void OnSwapWindow(void* window) {
+    bool frame = false;
+    {
+        std::lock_guard<std::mutex> lock(g_frameMutex);
+        g_swapCount++;
+        if (g_framesQueued > 0)
+            frame = g_frameBusy = true;
+    }
+    if (frame) {
+        SubmitEyes(g_threadErrors);
+        g_threadSubmitted = true;
+    }
+    g_swapWindow(window);
+    if (frame) {
+        WaitForPoses();
+        {
+            std::lock_guard<std::mutex> lock(g_frameMutex);
+            g_frameBusy = false;
+            if (g_framesQueued > 0)
+                g_framesQueued--;
+        }
+        g_frameChanged.notify_all();
+    }
+}
+
+// Waits until the render thread is done with all queued frames. After the timeout the game continues with
+// the old poses. The frame still counts, it is shown later (long loading hitch), unless nothing at all was
+// shown since the last timeout: then it never will be (minimized window) and is forgotten.
+void WaitForFrames(int timeoutMs, bool forget) {
+    static unsigned int swapsAtTimeout = 0;
+    std::unique_lock<std::mutex> lock(g_frameMutex);
+    if (!g_frameChanged.wait_for(lock, std::chrono::milliseconds(timeoutMs), [] { return g_framesQueued == 0; })) {
+        if (g_swapCount == swapsAtTimeout)
+            forget = true;
+        swapsAtTimeout = g_swapCount;
+    }
+    // Never continue while the render thread is using OpenVR and g_poses
+    g_frameChanged.wait(lock, [] { return !g_frameBusy; });
+    if (forget)
+        g_framesQueued = 0;
+}
+
+// Points the game's own import of SDL_GL_SwapWindow to OnSwapWindow. Stays for as long as the game runs.
+bool HookSwapWindow() {
+    if (g_swapWindow != NULL)
+        return true;
+# ifdef __x86_64__
+    void* lib = dlopen("launcher_client.so", RTLD_NOW | RTLD_NOLOAD);
+    if (lib == NULL)
+        return false;
+    struct link_map* map = NULL;
+    SwapWindow_t original = (SwapWindow_t)dlsym(lib, "SDL_GL_SwapWindow");
+    bool found = dlinfo(lib, RTLD_DI_LINKMAP, &map) == 0 && map != NULL && original != NULL;
+    dlclose(lib); // the game keeps it loaded
+    if (!found)
+        return false;
+    const ElfW(Sym)* symbols = NULL;
+    const char* strings = NULL;
+    const ElfW(Rela)* tables[2] = { NULL, NULL };
+    size_t sizes[2] = { 0, 0 };
+    for (ElfW(Dyn)* d = map->l_ld; d->d_tag != DT_NULL; d++) {
+        if (d->d_tag == DT_SYMTAB)          symbols = (const ElfW(Sym)*)d->d_un.d_ptr;
+        else if (d->d_tag == DT_STRTAB)     strings = (const char*)d->d_un.d_ptr;
+        else if (d->d_tag == DT_JMPREL)     tables[0] = (const ElfW(Rela)*)d->d_un.d_ptr;
+        else if (d->d_tag == DT_PLTRELSZ)   sizes[0] = d->d_un.d_val;
+        else if (d->d_tag == DT_RELA)       tables[1] = (const ElfW(Rela)*)d->d_un.d_ptr;
+        else if (d->d_tag == DT_RELASZ)     sizes[1] = d->d_un.d_val;
+    }
+    if (symbols == NULL || strings == NULL)
+        return false;
+    for (int i = 0; i < 2; i++) {
+        for (size_t j = 0; tables[i] != NULL && j < sizes[i] / sizeof(ElfW(Rela)); j++) {
+            const ElfW(Rela)& rel = tables[i][j];
+            if (strcmp(strings + symbols[ELF64_R_SYM(rel.r_info)].st_name, "SDL_GL_SwapWindow") != 0)
+                continue;
+            if (ELF64_R_TYPE(rel.r_info) != R_X86_64_JUMP_SLOT && ELF64_R_TYPE(rel.r_info) != R_X86_64_GLOB_DAT)
+                continue;
+            void** slot = (void**)(map->l_addr + rel.r_offset);
+            uintptr_t page = (uintptr_t)slot & ~((uintptr_t)getpagesize() - 1);
+            if (mprotect((void*)page, getpagesize(), PROT_READ | PROT_WRITE) != 0)
+                return false;
+            g_swapWindow = original;
+            __atomic_store_n(slot, (void*)OnSwapWindow, __ATOMIC_SEQ_CST);
+            return true;
+        }
+    }
+# endif
+    return false;
+}
+#endif
+
+// SetThreadedFrames(bool enable) returns true if frames are now submitted by the thread that draws them.
+// QueueFrame has to be called once for every frame then, and multicore rendering can be used. Call this again
+// if frames without QueueFrame were in between, so that they don't get mistaken for the queued ones.
+LUA_FUNCTION(SetThreadedFrames) {
+#ifdef _WIN32
+    LUA->PushBool(false);
+#else
+    WaitForFrames(100, true);
+    g_threaded = LUA->GetBool(1) && HookSwapWindow();
+    g_threadSubmitted = false;
+    if (g_threaded)
+        usleep(50000); // the render thread shows what it was still working on
+    LUA->PushBool(g_threaded);
+#endif
+    return 1;
+}
+
+// QueueFrame() - the frame that is being drawn now has to be submitted when the game shows it
+LUA_FUNCTION(QueueFrame) {
+#ifndef _WIN32
+    if (g_threaded && g_pSystem != NULL && vr::VRCompositor()) {
+        std::lock_guard<std::mutex> lock(g_frameMutex);
+        g_framesQueued++;
+    }
+#endif
+    return 0;
+}
+
 LUA_FUNCTION(SubmitSharedTexture) {
 #ifdef _WIN32
     if (g_d3d11Texture == NULL)
@@ -688,25 +1108,42 @@ LUA_FUNCTION(SubmitSharedTexture) {
         pEventQuery->Release();
     }
 #endif
+#ifndef _WIN32
+    if (g_threaded) {
+        // The render thread submits, see OnSwapWindow. Only report its result here.
+        if (g_threadSubmitted.exchange(false))
+            ReportSubmitErrors(LUA, g_threadErrors);
+        return 0;
+    }
+#endif
     if (g_pSystem != NULL && vr::VRCompositor()) {
-        vr::VRCompositor()->Submit(vr::EVREye::Eye_Left, &g_vrTexture, &g_textureBoundsLeft);
-        vr::VRCompositor()->Submit(vr::EVREye::Eye_Right, &g_vrTexture, &g_textureBoundsRight);
+        int errors[2];
+        SubmitEyes(errors);
+        ReportSubmitErrors(LUA, errors);
     }
     return 0;
 }
 
 LUA_FUNCTION(Shutdown) {
+#ifndef _WIN32
+    WaitForFrames(100, true); // the render thread must not use OpenVR after this
+    g_threaded = false;
+#endif
     // Destroy all overlays before VR shutdown
-    if (vr::VROverlay()) {
+    if (g_overlayCount > 0 && vr::VROverlay()) {
         for (int i = 0; i < g_overlayCount; i++)
             vr::VROverlay()->DestroyOverlay(g_overlays[i]);
     }
     g_overlayCount = 0;
 
+#ifdef _WIN32
     if (g_pSystem != NULL) {
         vr::VR_Shutdown();
         g_pSystem = NULL;
     }
+#else
+    PauseVR();
+#endif
     for(int i = 0; i < g_luaRefCount; i++)
         LUA->ReferenceFree(g_luaRefs[i]);
     g_luaRefCount = 0;
@@ -762,6 +1199,7 @@ LUA_FUNCTION(TriggerHaptic) {
 
 LUA_FUNCTION(GetTrackedDeviceNames) {
     LUA->CreateTable();
+    if (g_pSystem == NULL) return 1;
     int tableIndex = 1;
     char name[MAX_STR_LEN];
     for (int i = 0; i < vr::k_unMaxTrackedDeviceCount; i++) {
@@ -1255,6 +1693,18 @@ LUA_FUNCTION(GetModuleInfo) {
 }
 
 GMOD_MODULE_OPEN(){
+#ifndef _WIN32
+    Dl_info self;
+    if (dladdr((void*)CreateTextureHook, &self) && self.dli_fname)
+        dlopen(self.dli_fname, RTLD_NOW | RTLD_NODELETE); // see PauseVR
+    // Without a UTF-8 locale the game cuts every text at the first letter that is not ASCII, e.g. on the chat keyboard.
+    // Its launcher sets one, but it is back to "C" by now. Only the character type, so that numbers keep their point.
+    const char* ctype = setlocale(LC_CTYPE, nullptr);
+    if (!ctype || !strcmp(ctype, "C") || !strcmp(ctype, "POSIX")) {
+        if (!setlocale(LC_CTYPE, "en_US.UTF-8"))
+            setlocale(LC_CTYPE, "C.UTF-8");
+    }
+#endif
     LUA->PushSpecial(GarrysMod::Lua::SPECIAL_GLOB);
     LUA->GetField(-1, "vrmod");
     if (!LUA->IsType(-1, GarrysMod::Lua::Type::TABLE)) {
@@ -1263,6 +1713,8 @@ GMOD_MODULE_OPEN(){
     }
     LUA->PushCFunction(GetVersion);
     LUA->SetField(-2, "GetVersion");
+    LUA->PushCFunction(SetUnfocusedFpsLimit);
+    LUA->SetField(-2, "SetUnfocusedFpsLimit");
     LUA->PushCFunction(GetSemiVersion);
     LUA->SetField(-2, "GetSemiVersion");
     LUA->PushCFunction(IsHMDPresent);
@@ -1287,6 +1739,10 @@ GMOD_MODULE_OPEN(){
     LUA->SetField(-2, "ShareTextureFinish");
     LUA->PushCFunction(SetSubmitTextureBounds);
     LUA->SetField(-2, "SetSubmitTextureBounds");
+    LUA->PushCFunction(SetThreadedFrames);
+    LUA->SetField(-2, "SetThreadedFrames");
+    LUA->PushCFunction(QueueFrame);
+    LUA->SetField(-2, "QueueFrame");
     LUA->PushCFunction(SubmitSharedTexture);
     LUA->SetField(-2, "SubmitSharedTexture");
     LUA->PushCFunction(Shutdown);
@@ -1362,5 +1818,13 @@ GMOD_MODULE_OPEN(){
 }
 
 GMOD_MODULE_CLOSE(){
+#ifndef _WIN32
+    WaitForFrames(100, true);
+    g_threaded = false;
+    // The references belong to the Lua state that is closing
+    g_luaRefCount = 0;
+    g_actionCount = 0;
+    PauseVR();
+#endif
     return 0;
 }

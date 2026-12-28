@@ -346,16 +346,22 @@ bool SetEngineConVar(const char* convar, int value, double* old) {
 // SetUnfocusedFpsLimit(number fps) returns the old limit, or nil if it could not be changed.
 // The desktop window is usually not focused in VR and the game then slows down to 20 fps (fps_max_nofocus).
 LUA_FUNCTION(SetUnfocusedFpsLimit) {
-#ifdef _WIN32
-    return 0;
-#else
     int limit = (int)LUA->CheckNumber(1);
     double old;
     if (!SetEngineConVar("fps_max_nofocus", limit < 0 ? 0 : limit, &old))
         return 0;
     LUA->PushNumber(old);
     return 1;
-#endif
+}
+
+// SetFpsLimit(number fps) is the same for the limit of the focused window (fps_max).
+LUA_FUNCTION(SetFpsLimit) {
+    int limit = (int)LUA->CheckNumber(1);
+    double old;
+    if (!SetEngineConVar("fps_max", limit < 0 ? 0 : limit, &old))
+        return 0;
+    LUA->PushNumber(old);
+    return 1;
 }
 
 // SetVoiceLoopback(bool on) returns whether it was on, or nil if it could not be changed.
@@ -1779,6 +1785,8 @@ GMOD_MODULE_OPEN(){
     LUA->SetField(-2, "GetVersion");
     LUA->PushCFunction(SetUnfocusedFpsLimit);
     LUA->SetField(-2, "SetUnfocusedFpsLimit");
+    LUA->PushCFunction(SetFpsLimit);
+    LUA->SetField(-2, "SetFpsLimit");
     LUA->PushCFunction(SetVoiceLoopback);
     LUA->SetField(-2, "SetVoiceLoopback");
     LUA->PushCFunction(GetSemiVersion);

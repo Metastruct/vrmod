@@ -2,13 +2,13 @@
 REM VRMod Semiofficial Module - Build Script
 REM Requires Visual Studio 2019 or 2022 with C++ Desktop Development workload
 
-set "VCVARS=C:\Program Files (x86)\Microsoft Visual Studio\2019\BuildTools\VC\Auxiliary\Build\vcvarsall.bat"
+if not defined VCVARS set "VCVARS=C:\Program Files (x86)\Microsoft Visual Studio\2019\BuildTools\VC\Auxiliary\Build\vcvarsall.bat"
 set "SRCDIR=%~dp0"
 set "OUTDIR=%SRCDIR%install\GarrysMod\garrysmod\lua\bin"
 
 if not exist "%VCVARS%" (
-    echo ERROR: vcvarsall.bat not found at %VCVARS%
-    echo Edit this script to set the correct path.
+    echo ERROR: vcvarsall.bat not found at "%VCVARS%"
+    echo Edit this script or set VCVARS to the correct path.
     pause
     exit /b 1
 )
@@ -17,6 +17,16 @@ if not exist "%SRCDIR%deps\openvr\openvr.h" (
     echo ERROR: deps not found. Place OpenVR headers and libs in deps\openvr\
     pause
     exit /b 1
+)
+
+REM The same version as deps\openvr\openvr.h
+for %%a in (win32 win64) do if not exist "%SRCDIR%deps\openvr\openvr_api_%%a.lib" (
+    curl -fL -o "%SRCDIR%deps\openvr\openvr_api_%%a.lib" https://github.com/ValveSoftware/openvr/raw/v2.15.6/lib/%%a/openvr_api.lib
+    if errorlevel 1 (
+        echo ERROR: can't download the OpenVR library
+        pause
+        exit /b 1
+    )
 )
 
 REM Check for optional SRanipal
@@ -31,6 +41,7 @@ if exist "%SRCDIR%deps\sranipal\" (
 set "CFLAGS=-MT -nologo -Oi -O2 -W3 /wd4996 /I"%SRCDIR%deps""
 set "LFLAGS=-INCREMENTAL:NO -opt:ref d3d11.lib USER32.LIB /LIBPATH:"%SRCDIR%deps\openvr" /LIBPATH:"%SRCDIR%deps\sranipal" /DLL"
 
+if not exist "%OUTDIR%" mkdir "%OUTDIR%"
 pushd "%OUTDIR%"
 
 echo === Building x64 ===

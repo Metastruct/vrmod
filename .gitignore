@@ -1,2 +1,4 @@
 build/
 deps/openvr/lib_linux64/
+install/
+deps/openvr/*.lib

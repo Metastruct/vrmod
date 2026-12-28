@@ -3,8 +3,9 @@
 > **Experimental, altered version** for https://github.com/Metastruct/vrmod-addon (branch `experimental`), based on
 > https://github.com/Pescorr/gmod_vrmod_semioffcial_module v103. Changes, mostly for 64-bit Linux: rendering while the
 > window is not focused, multicore rendering (`gmod_mcore_test 1`), tracker roles, and UTF-8 text. Build it with
-> `./build.sh`, or take the Windows and Linux modules from the
+> `./build.sh`, or take the Windows modules from the
 > [Actions tab](../../actions/workflows/build.yml): open the newest run of this branch, they are at the bottom under Artifacts.
+> The Linux modules there need `libopenvr_api.so` next to them, `./build.sh` puts it there.
 
 Enhanced C++ module for [VRMod](https://steamcommunity.com/workshop/filedetails/?id=1678408548) (Garry's Mod VR).
 

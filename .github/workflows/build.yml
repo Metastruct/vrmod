@@ -1,8 +1,11 @@
-name: Build Linux Module
+name: Build Modules
 on: [push, workflow_dispatch]
 
+permissions:
+  contents: read
+
 jobs:
-  build:
+  linux:
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
@@ -74,3 +77,66 @@ jobs:
           path: |
             gmcl_vrmod_linux.dll
             gmcl_vrmod_linux64.dll
+
+  windows:
+    runs-on: windows-2022
+    env:
+      OPENVR: https://github.com/ValveSoftware/openvr/raw/v2.15.6
+    steps:
+      - uses: actions/checkout@v4
+
+      # the same version as deps/openvr/openvr.h
+      - name: Download OpenVR Windows libraries
+        shell: bash
+        run: |
+          set -e
+          mkdir -p openvr/win32 openvr/win64
+          for a in win32 win64; do
+            curl -sfL --retry 3 -o openvr/$a/openvr_api.lib $OPENVR/lib/$a/openvr_api.lib
+            curl -sfL --retry 3 -o openvr/$a/openvr_api.dll $OPENVR/bin/$a/openvr_api.dll
+          done
+          sha256sum -c <<'EOF'
+          9ec5921313d97eb88d7fb98371e31cc0eb73f792266f8ea4ef387031fe0d3a3d  openvr/win32/openvr_api.lib
+          a0bf57c5920f569e8d21ab3e5bc95bac4b73e2016217f8b5b93495a2a7197bbb  openvr/win64/openvr_api.lib
+          ab696e4f218a95b3e396bc310f9fe6485df48c99c0969762083212b1e1f025a6  openvr/win32/openvr_api.dll
+          bab8ac6ef64e68a9ca53315b0014d131088584b2efdfa6db511d67ec03cfcb4a  openvr/win64/openvr_api.dll
+          EOF
+
+      # without the SRanipal SDK (Vive eye and lip tracking), it can't be downloaded freely
+      - name: Build
+        shell: cmd
+        run: |
+          for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VS=%%i"
+          mkdir out\garrysmod\lua\bin out\bin\win64 obj\win32 obj\win64
+          setlocal
+          call "%VS%\VC\Auxiliary\Build\vcvarsall.bat" x86 || exit /b 1
+          cl -MT -nologo -Oi -O2 -W3 /wd4996 /EHsc /I deps src\vrmod.cpp /Foobj\win32\ /link -INCREMENTAL:NO -opt:ref d3d11.lib USER32.LIB openvr\win32\openvr_api.lib /DLL /implib:obj\win32\vrmod.lib /out:out\garrysmod\lua\bin\gmcl_vrmod_win32.dll || exit /b 1
+          endlocal
+          setlocal
+          call "%VS%\VC\Auxiliary\Build\vcvarsall.bat" x64 || exit /b 1
+          cl -MT -nologo -Oi -O2 -W3 /wd4996 /EHsc /I deps src\vrmod.cpp /Foobj\win64\ /link -INCREMENTAL:NO -opt:ref d3d11.lib USER32.LIB openvr\win64\openvr_api.lib /DLL /implib:obj\win64\vrmod.lib /out:out\garrysmod\lua\bin\gmcl_vrmod_win64.dll || exit /b 1
+          copy openvr\win32\openvr_api.dll out\bin\ || exit /b 1
+          copy openvr\win64\openvr_api.dll out\bin\win64\ || exit /b 1
+          copy LICENSE out\LICENSE_vrmod.txt || exit /b 1
+          copy deps\openvr\LICENSE_openvr.txt out\ || exit /b 1
+
+      # Windows loads each one like the game would, and finds the two functions that the game calls
+      - name: Verify binaries
+        shell: cmd
+        run: |
+          >check.ps1 echo param($dll, $dir)
+          >>check.ps1 echo $k = Add-Type -PassThru -Name K -Namespace V -MemberDefinition '[DllImport("kernel32", SetLastError=true, CharSet=CharSet.Unicode)] public static extern IntPtr LoadLibraryW(string f); [DllImport("kernel32", CharSet=CharSet.Unicode)] public static extern bool SetDllDirectoryW(string d); [DllImport("kernel32", CharSet=CharSet.Ansi)] public static extern IntPtr GetProcAddress(IntPtr m, string n);'
+          >>check.ps1 echo [void]$k::SetDllDirectoryW((Resolve-Path $dir).Path)
+          >>check.ps1 echo $m = $k::LoadLibraryW((Resolve-Path $dll).Path)
+          >>check.ps1 echo if ($m -eq [IntPtr]::Zero) { Write-Host "$dll does not load, error $([Runtime.InteropServices.Marshal]::GetLastWin32Error())"; exit 1 }
+          >>check.ps1 echo foreach ($n in 'gmod13_open', 'gmod13_close') { if ($k::GetProcAddress($m, $n) -eq [IntPtr]::Zero) { Write-Host "$dll has no $n"; exit 1 } }
+          >>check.ps1 echo Write-Host "$dll loads, $([IntPtr]::Size * 8) bit, $((Get-Item $dll).Length) bytes"
+          %SystemRoot%\SysWOW64\WindowsPowerShell\v1.0\powershell.exe -NoProfile -ExecutionPolicy Bypass -File check.ps1 out\garrysmod\lua\bin\gmcl_vrmod_win32.dll out\bin || exit /b 1
+          %SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe -NoProfile -ExecutionPolicy Bypass -File check.ps1 out\garrysmod\lua\bin\gmcl_vrmod_win64.dll out\bin\win64 || exit /b 1
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-modules
+          path: out
+          if-no-files-found: error

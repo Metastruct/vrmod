@@ -3,7 +3,8 @@
 > **Experimental, altered version** for https://github.com/Metastruct/vrmod-addon (branch `experimental`), based on
 > https://github.com/Pescorr/gmod_vrmod_semioffcial_module v103. Changes, mostly for 64-bit Linux: rendering while the
 > window is not focused, multicore rendering (`gmod_mcore_test 1`), tracker roles, and UTF-8 text. Build it with
-> `./build.sh`. Not tested on Windows.
+> `./build.sh`, or take the Windows and Linux modules from the
+> [Actions tab](../../actions/workflows/build.yml): open the newest run of this branch, they are at the bottom under Artifacts.
 
 Enhanced C++ module for [VRMod](https://steamcommunity.com/workshop/filedetails/?id=1678408548) (Garry's Mod VR).
 
@@ -20,7 +21,11 @@ Built from the original open-source VRMod module by **catse** (zlib license).
 
 ## Download
 
-Download pre-built Windows binaries from [Releases](../../releases) or the `release/` folder:
+The newest Windows build of this version is the artifact `windows-modules` in the [Actions tab](../../actions/workflows/build.yml)
+(you have to be logged in to GitHub). Unpack it into the `GarrysMod` folder, it also has the `openvr_api.dll` that it needs. It is
+built without the SRanipal SDK (Vive eye and lip tracking).
+
+The `release/` folder has the original v103 without the changes of this version:
 - `gmcl_vrmod_win32.dll` — for 32-bit Garry's Mod
 - `gmcl_vrmod_win64.dll` — for 64-bit Garry's Mod (x86-64 branch)
 
@@ -40,7 +45,7 @@ build.bat
 ```
 Output: `install/GarrysMod/garrysmod/lua/bin/gmcl_vrmod_win32.dll` and `gmcl_vrmod_win64.dll`
 
-### Linux
+### Windows and Linux on GitHub
 Push to GitHub and the Actions workflow (`.github/workflows/build.yml`) will build automatically.
 Download the artifacts from the Actions tab.
 

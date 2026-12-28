@@ -294,49 +294,79 @@ int FindLoadedLibrary(struct dl_phdr_info* info, size_t, void* result) {
 }
 #endif
 
+// Sets one of the engine's settings that addons may not change. Only for the functions below, each of them is limited
+// to a single setting on purpose: the block list protects players from servers.
+// old receives the previous value. False if it could not be changed.
+bool SetEngineConVar(const char* convar, int value, double* old) {
+#if defined(_WIN32) && !defined(_WIN64)
+    return false;
+#else
+    // Parts of the engine's ConVar and ICvar that are used here (64-bit)
+    const int VTABLE_FINDVAR = 16, OFFSET_NAME = 24, OFFSET_ICONVAR = 48, OFFSET_STRING = 72;
+    typedef void* (*CreateInterfaceFn)(const char*, int*);
+#ifdef _WIN32
+    HMODULE lib = GetModuleHandleA("vstdlib.dll");
+    CreateInterfaceFn createInterface = lib ? (CreateInterfaceFn)GetProcAddress(lib, "CreateInterface") : NULL;
+    char* cvar = createInterface ? (char*)createInterface("VEngineCvar007", NULL) : NULL;
+    // This compiler puts the SetValue functions (text, float, int, color) into the table the other way around
+    const int VTABLE_SETVALUE = 3;
+#else
+    char path[PATH_MAX] = "";
+    if (!dl_iterate_phdr(FindLoadedLibrary, path))
+        return false;
+    void* lib = dlopen(path, RTLD_NOW | RTLD_NOLOAD);
+    if (lib == NULL)
+        return false;
+    CreateInterfaceFn createInterface = (CreateInterfaceFn)dlsym(lib, "CreateInterface");
+    char* cvar = createInterface ? (char*)createInterface("VEngineCvar007", NULL) : NULL;
+    dlclose(lib);
+    const int VTABLE_SETVALUE = 0;
+#endif
+    if (cvar == NULL)
+        return false;
+    typedef char* (*FindVarFn)(void*, const char*);
+    char* var = ((FindVarFn)(*(void***)cvar)[VTABLE_FINDVAR])(cvar, convar);
+    if (var == NULL)
+        return false;
+    const char* name = *(const char**)(var + OFFSET_NAME);
+    const char* current = *(const char**)(var + OFFSET_STRING);
+    if (name == NULL || strcmp(name, convar) != 0 || current == NULL)
+        return false;
+    *old = atof(current);
+    char text[16];
+    snprintf(text, sizeof(text), "%d", value);
+    char* iconvar = var + OFFSET_ICONVAR;
+    typedef void (*SetValueFn)(void*, const char*);
+    ((SetValueFn)(*(void***)iconvar)[VTABLE_SETVALUE])(iconvar, text);
+    current = *(const char**)(var + OFFSET_STRING);
+    return current != NULL && strcmp(current, text) == 0;
+#endif
+}
+
 // SetUnfocusedFpsLimit(number fps) returns the old limit, or nil if it could not be changed.
-// The desktop window is usually not focused in VR and the game then slows down to 20 fps.
-// Addons may not change that setting (fps_max_nofocus), so the module does it for them. It is
-// limited to this one setting on purpose, the block list protects players from servers.
+// The desktop window is usually not focused in VR and the game then slows down to 20 fps (fps_max_nofocus).
 LUA_FUNCTION(SetUnfocusedFpsLimit) {
 #ifdef _WIN32
     return 0;
 #else
-    // Parts of the engine's ConVar and ICvar that are used here (64-bit Linux)
-    const char* CONVAR = "fps_max_nofocus";
-    const int VTABLE_FINDVAR = 16, OFFSET_NAME = 24, OFFSET_ICONVAR = 48, OFFSET_STRING = 72;
     int limit = (int)LUA->CheckNumber(1);
-    if (limit < 0)
-        limit = 0;
-    char path[PATH_MAX] = "";
-    if (!dl_iterate_phdr(FindLoadedLibrary, path))
+    double old;
+    if (!SetEngineConVar("fps_max_nofocus", limit < 0 ? 0 : limit, &old))
         return 0;
-    void* lib = dlopen(path, RTLD_NOW | RTLD_NOLOAD);
-    if (lib == NULL)
-        return 0;
-    typedef void* (*CreateInterfaceFn)(const char*, int*);
-    CreateInterfaceFn createInterface = (CreateInterfaceFn)dlsym(lib, "CreateInterface");
-    char* cvar = createInterface ? (char*)createInterface("VEngineCvar007", NULL) : NULL;
-    dlclose(lib);
-    if (cvar == NULL)
-        return 0;
-    typedef char* (*FindVarFn)(void*, const char*);
-    char* var = ((FindVarFn)(*(void***)cvar)[VTABLE_FINDVAR])(cvar, CONVAR);
-    if (var == NULL)
-        return 0;
-    const char* name = *(const char**)(var + OFFSET_NAME);
-    const char* value = *(const char**)(var + OFFSET_STRING);
-    if (name == NULL || strcmp(name, CONVAR) != 0 || value == NULL)
-        return 0;
-    double old = atof(value);
-    char text[16];
-    snprintf(text, sizeof(text), "%d", limit);
-    char* iconvar = var + OFFSET_ICONVAR;
-    typedef void (*SetValueFn)(void*, const char*);
-    ((SetValueFn)(*(void***)iconvar)[0])(iconvar, text);
     LUA->PushNumber(old);
     return 1;
 #endif
+}
+
+// SetVoiceLoopback(bool on) returns whether it was on, or nil if it could not be changed.
+// The game only knows how loud the own voice is while the server sends it back (voice_loopback).
+LUA_FUNCTION(SetVoiceLoopback) {
+    LUA->CheckType(1, GarrysMod::Lua::Type::BOOL);
+    double old;
+    if (!SetEngineConVar("voice_loopback", LUA->GetBool(1) ? 1 : 0, &old))
+        return 0;
+    LUA->PushBool(old != 0);
+    return 1;
 }
 
 LUA_FUNCTION(GetVersion) {
@@ -1749,6 +1779,8 @@ GMOD_MODULE_OPEN(){
     LUA->SetField(-2, "GetVersion");
     LUA->PushCFunction(SetUnfocusedFpsLimit);
     LUA->SetField(-2, "SetUnfocusedFpsLimit");
+    LUA->PushCFunction(SetVoiceLoopback);
+    LUA->SetField(-2, "SetVoiceLoopback");
     LUA->PushCFunction(GetSemiVersion);
     LUA->SetField(-2, "GetSemiVersion");
     LUA->PushCFunction(IsHMDPresent);

@@ -1321,12 +1321,20 @@ LUA_FUNCTION(SendKeyEvent) {
         LUA->PushString("Invalid VK code");
         return 2;
     }
-    UINT scanCode = MapVirtualKeyA(vk, MAPVK_VK_TO_VSC);
+    // The game goes by the scan code. The third argument sets it, with 0xE000 for the extended keys: the same virtual key
+    // can be on two keys (enter), and for others it depends on the keyboard layout of Windows.
+    UINT scanCode = LUA->IsType(3, GarrysMod::Lua::Type::NUMBER) ? (UINT)LUA->GetNumber(3) : 0;
+    bool givenScanCode = scanCode != 0;
+    if (!givenScanCode)
+        scanCode = MapVirtualKeyA(vk, MAPVK_VK_TO_VSC);
     LPARAM lParam;
     bool extended = (vk == VK_RCONTROL || vk == VK_RMENU ||
         vk == VK_INSERT || vk == VK_DELETE || vk == VK_HOME || vk == VK_END ||
         vk == VK_PRIOR || vk == VK_NEXT ||
         vk == VK_LEFT || vk == VK_RIGHT || vk == VK_UP || vk == VK_DOWN);
+    if (givenScanCode)
+        extended = (scanCode & 0xFF00) == 0xE000;
+    scanCode &= 0xFF;
     if (pressed) {
         lParam = 1 | (scanCode << 16);
         if (extended) lParam |= (1 << 24);
@@ -1414,6 +1422,12 @@ LUA_FUNCTION(GetStringTrackedDeviceProperty) {
         buf, MAX_STR_LEN, &err);
     if (err != vr::TrackedProp_Success) { LUA->PushBool(false); return 1; }
     LUA->PushString(buf);
+    return 1;
+}
+
+// Whether the SteamVR menu is open. The game gets no input from the controllers meanwhile.
+LUA_FUNCTION(IsDashboardVisible) {
+    LUA->PushBool(g_pSystem != NULL && vr::VROverlay() != NULL && vr::VROverlay()->IsDashboardVisible());
     return 1;
 }
 
@@ -1858,6 +1872,8 @@ GMOD_MODULE_OPEN(){
     LUA->SetField(-2, "GetInt32TrackedDeviceProperty");
     LUA->PushCFunction(GetStringTrackedDeviceProperty);
     LUA->SetField(-2, "GetStringTrackedDeviceProperty");
+    LUA->PushCFunction(IsDashboardVisible);
+    LUA->SetField(-2, "IsDashboardVisible");
     LUA->PushCFunction(ShouldApplicationPause);
     LUA->SetField(-2, "ShouldApplicationPause");
     LUA->PushCFunction(ShouldApplicationReduceRenderingWork);

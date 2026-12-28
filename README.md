@@ -14,7 +14,7 @@ Built from the original open-source VRMod module by **catse** (zlib license).
 - **Keyboard input emulation from VR controllers** — send real keyboard input to Garry's Mod from VR. Game modes like TTT that only respond to keyboard input should now be playable in VR.
 - **OpenVR 2.15.6 SDK headers** — upgraded from 2019 OpenVR 1.2.10 (`IVRSystem_026`, `IVRCompositor_029`, `IVROverlay_028`, `IVRInput_011`, etc.).
 - **VR Overlay API** — `CreateVROverlay`, `DestroyVROverlay`, `OverlayControl`, `SetOverlayTexture`, `ShareOverlayTextureBegin`, `ShareOverlayTextureFinish`.
-- **Frame Timing & Performance API** — `GetFrameTiming`, `GetFrameTimeRemaining`, `IsMotionSmoothingEnabled`, `ShouldApplicationPause`, `ShouldApplicationReduceRenderingWork`, `VRSuspendRendering`, `FadeToColor`.
+- **Frame Timing & Performance API** — `GetFrameTiming`, `GetFrameTimeRemaining`, `IsMotionSmoothingEnabled`, `ShouldApplicationPause`, `IsDashboardVisible`, `ShouldApplicationReduceRenderingWork`, `VRSuspendRendering`, `FadeToColor`.
 - **Tracking, Skeletal & Device Property API** — `GetSkeletalBoneData`, `PollNextEvent`, `GetTrackedDeviceClass`, `IsTrackedDeviceConnected`, `GetFloatTrackedDeviceProperty`, `GetInt32TrackedDeviceProperty`, `GetStringTrackedDeviceProperty`.
 - **SubmitSharedTexture stability fixes** — 100ms timeout guard on GPU event query flush (prevents infinite hang) and null check before `VRCompositor()->Submit`.
 

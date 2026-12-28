@@ -557,9 +557,8 @@ LUA_FUNCTION(Init) {
     return 0;
 }
 
-LUA_FUNCTION(SetActionManifest) {
-    const char* fileName = LUA->CheckString(1);
-    char path[PATH_MAX];
+// Full path of a file in garrysmod/data, throws if it can't be made
+void GetDataPath(GarrysMod::Lua::ILuaBase* LUA, const char* fileName, char* path) {
     char currentDir[PATH_MAX];
 #ifdef _WIN32
     GetCurrentDirectory(PATH_MAX, currentDir);
@@ -568,7 +567,7 @@ LUA_FUNCTION(SetActionManifest) {
         LUA->ThrowError("getcwd failed");
 #endif
     if (snprintf(path, PATH_MAX, "%s/garrysmod/data/%s", currentDir, fileName) >= PATH_MAX)
-        LUA->ThrowError("SetActionManifest path too long");
+        LUA->ThrowError("Path in the data folder is too long");
 #ifndef _WIN32
     // The working directory is not always the game root on Linux. Fall back to
     // the module's own location (garrysmod/lua/bin -> garrysmod/data).
@@ -585,6 +584,41 @@ LUA_FUNCTION(SetActionManifest) {
         }
     }
 #endif
+}
+
+// SetApplicationKey(string manifest, string key) makes SteamVR treat the game as the application "key" from the
+// manifest (a file in garrysmod/data) instead of steam.app.4000. It then has its own name, picture and bindings,
+// and the bindings somebody made for steam.app.4000 are left alone. Call it after Init and before SetActionManifest.
+// The manifest is temporary, SteamVR forgets it when it closes. Returns true, or false and the error.
+LUA_FUNCTION(SetApplicationKey) {
+    const char* fileName = LUA->CheckString(1);
+    const char* key = LUA->CheckString(2);
+    char path[PATH_MAX];
+    GetDataPath(LUA, fileName, path);
+    if (g_pSystem == NULL || !vr::VRApplications()) {
+        LUA->PushBool(false);
+        LUA->PushString("not initialized");
+        return 2;
+    }
+#ifdef _WIN32
+    uint32_t pid = (uint32_t)GetCurrentProcessId();
+#else
+    uint32_t pid = (uint32_t)getpid();
+#endif
+    vr::EVRApplicationError error = vr::VRApplications()->AddApplicationManifest(path, true);
+    if (error == vr::VRApplicationError_None)
+        error = vr::VRApplications()->IdentifyApplication(pid, key);
+    LUA->PushBool(error == vr::VRApplicationError_None);
+    if (error == vr::VRApplicationError_None)
+        return 1;
+    LUA->PushString(vr::VRApplications()->GetApplicationsErrorNameFromEnum(error));
+    return 2;
+}
+
+LUA_FUNCTION(SetActionManifest) {
+    const char* fileName = LUA->CheckString(1);
+    char path[PATH_MAX];
+    GetDataPath(LUA, fileName, path);
 
     // Debug: print resolved path so users can diagnose path issues
     char debugMsg[PATH_MAX + 64];
@@ -1721,6 +1755,8 @@ GMOD_MODULE_OPEN(){
     LUA->SetField(-2, "IsHMDPresent");
     LUA->PushCFunction(Init);
     LUA->SetField(-2, "Init");
+    LUA->PushCFunction(SetApplicationKey);
+    LUA->SetField(-2, "SetApplicationKey");
     LUA->PushCFunction(SetActionManifest);
     LUA->SetField(-2, "SetActionManifest");
     LUA->PushCFunction(SetActiveActionSets);

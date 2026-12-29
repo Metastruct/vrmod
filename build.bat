@@ -1,5 +1,5 @@
 @echo off
-REM VRMod Semiofficial Module - Build Script
+REM Builds the 64-bit Windows module into install\
 REM Requires Visual Studio 2019 or 2022 with C++ Desktop Development workload
 
 if not defined VCVARS set "VCVARS=C:\Program Files (x86)\Microsoft Visual Studio\2019\BuildTools\VC\Auxiliary\Build\vcvarsall.bat"

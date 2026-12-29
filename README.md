@@ -32,8 +32,6 @@ The 32-bit game is not supported. It can't use enough memory for VR, and nobody 
 Modules for Linux end in `.dll` too, that is right.
 The builds do not support Vive eye and lip tracking (SRanipal), its SDK can't be downloaded freely.
 
-The file in `release/` is the unchanged v103 by Pescorr, **without** our changes.
-
 ## Who made it
 
 - **Catse** made the original VRMod and its module (zlib licence). The original repository is no longer online.

@@ -14,6 +14,11 @@ The binary module that VRMod needs to connect Garry's Mod to your headset. **You
 > The changes listed under "Our changes" were written with Claude (Anthropic) and directed and tried out by a person.
 > They were tested on few computers, and nobody has reviewed all of the code. A binary module can crash the game.
 
+## Why this exists
+
+The [Metastruct](https://metastruct.net) servers use VRMod, so we keep a version that works with them and with the current game.
+Neither the module nor our addon is on the Steam Workshop. For now they are maintained for Metastruct, and other servers may need changes.
+
 ## Download
 
 **Only for the 64-bit game:** choose the beta branch `x86-64` in Steam (right click on the game, Properties, Betas).
@@ -42,6 +47,7 @@ The 32-bit game is not supported. It can't use enough memory for VR, and nobody 
    /home/YOURNAME/.local/share/Steam/steamapps/common/GarrysMod/garrysmod/lua/bin/libopenvr_api.so
    ```
 3. Start the game, join a server that has the addon and enter `vrmod_start` in the console.
+   The buttons and menus are explained in [Controls and menus](https://github.com/Metastruct/vrmod-addon/blob/experimental/CONTROLS.md).
 
 Modules for Linux end in `.dll` too, that is right.
 The builds do not support Vive eye and lip tracking (SRanipal), its SDK can't be downloaded freely.

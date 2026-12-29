@@ -1,68 +1,96 @@
-# VRMod Semiofficial Module (v103)
+# VRMod module
 
-> **Experimental, altered version** for https://github.com/Metastruct/vrmod-addon (branch `experimental`), based on
-> https://github.com/Pescorr/gmod_vrmod_semioffcial_module v103. Changes, mostly for 64-bit Linux: rendering while the
-> window is not focused, multicore rendering (`gmod_mcore_test 1`), tracker roles, and UTF-8 text. Build it with
-> `./build.sh`, or take the Windows modules from the
-> [Actions tab](../../actions/workflows/build.yml): open the newest run of this branch, they are at the bottom under Artifacts.
-> The Linux modules there need `libopenvr_api.so` next to them, `./build.sh` puts it there.
+[![Report a problem](https://img.shields.io/badge/Report_a_problem-d73a4a?style=for-the-badge&logo=github)](https://github.com/Metastruct/vrmod/issues/new)
+[![All issues](https://img.shields.io/badge/All_issues-444444?style=for-the-badge&logo=github)](https://github.com/Metastruct/vrmod/issues)
 
-Enhanced C++ module for [VRMod](https://steamcommunity.com/workshop/filedetails/?id=1678408548) (Garry's Mod VR).
+The binary module that VRMod needs to connect Garry's Mod to your headset. **You need two things to play in VR:**
 
-Built from the original open-source VRMod module by **catse** (zlib license).
+1. **This module.** Every player who wants to use VR installs it, see Download.
+2. **The addon: [Metastruct/vrmod-addon](https://github.com/Metastruct/vrmod-addon).** Servers that have it send it to you.
+   Problems with menus, hands or controls belong there.
 
-## What this adds
-
-- **Keyboard input emulation from VR controllers** — send real keyboard input to Garry's Mod from VR. Game modes like TTT that only respond to keyboard input should now be playable in VR.
-- **OpenVR 2.15.6 SDK headers** — upgraded from 2019 OpenVR 1.2.10 (`IVRSystem_026`, `IVRCompositor_029`, `IVROverlay_028`, `IVRInput_011`, etc.).
-- **VR Overlay API** — `CreateVROverlay`, `DestroyVROverlay`, `OverlayControl`, `SetOverlayTexture`, `ShareOverlayTextureBegin`, `ShareOverlayTextureFinish`.
-- **Frame Timing & Performance API** — `GetFrameTiming`, `GetFrameTimeRemaining`, `IsMotionSmoothingEnabled`, `ShouldApplicationPause`, `IsDashboardVisible`, `ShouldApplicationReduceRenderingWork`, `VRSuspendRendering`, `FadeToColor`.
-- **Tracking, Skeletal & Device Property API** — `GetSkeletalBoneData`, `PollNextEvent`, `GetTrackedDeviceClass`, `IsTrackedDeviceConnected`, `GetFloatTrackedDeviceProperty`, `GetInt32TrackedDeviceProperty`, `GetStringTrackedDeviceProperty`.
-- **SubmitSharedTexture stability fixes** — 100ms timeout guard on GPU event query flush (prevents infinite hang) and null check before `VRCompositor()->Submit`.
+> [!WARNING]
+> **Experimental, and mostly written by AI.** This is an altered version, not the original VRMod module.
+> The changes listed under "Our changes" were written with Claude (Anthropic) and directed and tried out by a person.
+> They were tested on few computers, and nobody has reviewed all of the code. A binary module can crash the game.
 
 ## Download
 
-The newest Windows build of this version is the artifact `windows-modules` in the [Actions tab](../../actions/workflows/build.yml)
-(you have to be logged in to GitHub). Unpack it into the `GarrysMod` folder, it also has the `openvr_api.dll` that it needs. It is
-built without the SRanipal SDK (Vive eye and lip tracking).
+**Only for the 64-bit game:** choose the beta branch `x86-64` in Steam (right click on the game, Properties, Betas).
+The 32-bit game is not supported. It can't use enough memory for VR, and nobody has tested it.
 
-The `release/` folder has the original v103 without the changes of this version:
-- `gmcl_vrmod_win32.dll` — for 32-bit Garry's Mod
-- `gmcl_vrmod_win64.dll` — for 64-bit Garry's Mod (x86-64 branch)
+| | |
+|---|---|
+| **Windows** | **[vrmod-windows.zip](https://github.com/Metastruct/vrmod/releases/latest/download/vrmod-windows.zip)** |
+| **Linux** | **[vrmod-linux64.zip](https://github.com/Metastruct/vrmod/releases/latest/download/vrmod-linux64.zip)** |
 
-### Installation
-1. Download the DLL matching your Garry's Mod version
-2. Place it in `GarrysMod/garrysmod/lua/bin/` (create the folder if it doesn't exist)
-3. Restart Garry's Mod
+1. Close Garry's Mod.
+2. Unpack the file into the `GarrysMod` folder, the one that has the `garrysmod` folder in it. Replace older files.
+   In Steam: right click on the game, Manage, Browse local files.
+3. Start the game, join a server that has the addon and enter `vrmod_start` in the console.
 
-**Note:** This replaces your existing VRMod module. To revert, reinstall the original VRMod or x64 module.
+Modules for Linux end in `.dll` too, that is right.
+The builds do not support Vive eye and lip tracking (SRanipal), its SDK can't be downloaded freely.
 
-## Building from source
+The file in `release/` is the unchanged v103 by Pescorr, **without** our changes.
+
+## Who made it
+
+- **Catse** made the original VRMod and its module (zlib licence). The original repository is no longer online.
+- **[Pescorr](https://github.com/Pescorr/gmod_vrmod_semioffcial_module)** made the semiofficial module. This version is based on its v103,
+  and the first two commits here are theirs. It brought the newer OpenVR, keyboard input (Windows only), overlays, frame timing, skeletal data
+  and device properties.
+- **Metastruct** made the changes below.
+
+## Our changes
+
+### Windows and Linux
+
+- `SetFpsLimit` and `SetUnfocusedFpsLimit`: change the game's frame rate limits for VR
+- `SetVoiceLoopback`: turns on `voice_loopback`, for the speech bubble of the player
+- `SetApplicationKey`: VRMod can be its own application in SteamVR, with its own bindings
+- `IsDashboardVisible`: tells whether the SteamVR menu is open
+- A message in the console when the headset rejects a picture, instead of a black screen without a reason
+- The position of the headset always uses the standing tracking space, like everything else
+
+The first two change settings that Garry's Mod does not let addons change. Each function can change only its one setting.
 
 ### Windows
-Requires Visual Studio 2019/2022 with C++ Desktop Development workload.
-```
-build.bat
-```
-Output: `install/GarrysMod/garrysmod/lua/bin/gmcl_vrmod_win32.dll` and `gmcl_vrmod_win64.dll`
 
-### Windows and Linux on GitHub
-Push to GitHub and the Actions workflow (`.github/workflows/build.yml`) will build automatically.
-Download the artifacts from the Actions tab.
+- `SendKeyEvent` can be given the scan code of a key, for the number pad and other keyboard layouts
+- GitHub builds the module, with the `openvr_api.dll` that it needs
+- `build.bat` downloads the OpenVR `.lib` files by itself
 
-## Compatibility
+### Linux
 
-- Works with original VRMod and semiofficial fork
-- Works on both Normal and x86-64 branch of Garry's Mod
-- API-compatible with existing VRMod Lua code
+- Multicore rendering (`SetThreadedFrames` and `QueueFrame`)
+- VR can be stopped and started again without restarting the game. After a restart of SteamVR the game still has to be restarted
+- Trackers for waist and feet also work with Monado and xrizer. The roles are read from SteamVR's settings
+- VR starts inside Steam's Linux container, where the check for a headset always failed. A missing headset is only noticed when VR starts
+- The action manifest is found when the game was not started from its own folder
+- Text with letters other than A to Z is no longer cut off
+- `build.sh` builds the module
 
-## License
+### What was tested
 
-- Module source: zlib License — see [LICENSE](LICENSE) (Original software copyright (c) 2019 Catse; modified by the vrmod_semioffcial project, 2026)
-- OpenVR headers: BSD-3-Clause License — see [deps/openvr/LICENSE_openvr.txt](deps/openvr/LICENSE_openvr.txt)
+| | |
+|---|---|
+| Linux | Valve Index with three trackers, with SteamVR and with Monado + xrizer |
+| Windows | A short test only |
 
-## Related
+Known problem on Linux: SteamVR can get slower and slower. That is not fixed. Monado with xrizer does not have it.
 
-- [VRMod Semiofficial (Steam Workshop)](https://steamcommunity.com/sharedfiles/filedetails/?id=2780083257)
-- [VRMod Semiofficial (GitHub)](https://github.com/Pescorr/Gmod-VRMod-Semioffcial)
-- [Original VRMod (Steam Workshop)](https://steamcommunity.com/workshop/filedetails/?id=1678408548)
+## Building
+
+**Windows:** Visual Studio 2019 or 2022 with C++, then `build.bat`. It only finds the 2019 Build Tools by itself. For any other version
+or edition, set `VCVARS` to the path of its `vcvarsall.bat` first. The module ends up in `install/`. The game also needs `openvr_api.dll`
+from [Valve's OpenVR 2.15.6](https://github.com/ValveSoftware/openvr/tree/v2.15.6/bin/win64) in `GarrysMod/bin/win64/`.
+
+**Linux:** `g++`, `curl` and the OpenGL headers (`libgl-dev` on Debian and Ubuntu), then `./build.sh`. Copy both files from `build/` to `garrysmod/lua/bin/`.
+
+**GitHub:** every push builds both modules, see the [Actions tab](https://github.com/Metastruct/vrmod/actions). Pushing a tag also makes a release.
+
+## Licence
+
+- Module: zlib, see [LICENSE](LICENSE)
+- OpenVR: BSD-3-Clause, see [deps/openvr/LICENSE_openvr.txt](deps/openvr/LICENSE_openvr.txt)

@@ -49,6 +49,11 @@ The 32-bit game is not supported. It can't use enough memory for VR, and nobody 
 3. Start the game, join a server that has the addon and enter `vrmod_start` in the console.
    The buttons and menus are explained in [Controls and menus](https://github.com/Metastruct/vrmod-addon/blob/experimental/CONTROLS.md).
 
+> [!TIP]
+> **On Linux, use [Monado](https://vronlinux.org/docs/fossvr/monado/) instead of SteamVR for the lowest lag.** It is a free replacement for SteamVR, and [xrizer](https://vronlinux.org/docs/fossvr/xrizer/) lets
+> Garry's Mod run on it. With our Valve Index, turning the head lagged noticeably in SteamVR and not in Monado.
+> The guide [on vronlinux.org](https://vronlinux.org/docs/fossvr/) explains how to set it up and which headsets work.
+
 Modules for Linux end in `.dll` too, that is right.
 The builds do not support Vive eye and lip tracking (SRanipal), its SDK can't be downloaded freely.
 

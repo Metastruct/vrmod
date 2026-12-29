@@ -26,7 +26,21 @@ The 32-bit game is not supported. It can't use enough memory for VR, and nobody 
 
 1. Close Garry's Mod.
 2. Unpack the file into the `GarrysMod` folder, the one that has the `garrysmod` folder in it. Replace older files.
-   In Steam: right click on the game, Manage, Browse local files.
+   To find it in Steam: right click on the game, Manage, Browse local files.
+
+   Afterwards these files should be there, if Steam is in its usual place:
+
+   **Windows**
+   ```
+   C:\Program Files (x86)\Steam\steamapps\common\GarrysMod\garrysmod\lua\bin\gmcl_vrmod_win64.dll
+   C:\Program Files (x86)\Steam\steamapps\common\GarrysMod\bin\win64\openvr_api.dll
+   ```
+
+   **Linux**
+   ```
+   /home/YOURNAME/.local/share/Steam/steamapps/common/GarrysMod/garrysmod/lua/bin/gmcl_vrmod_linux64.dll
+   /home/YOURNAME/.local/share/Steam/steamapps/common/GarrysMod/garrysmod/lua/bin/libopenvr_api.so
+   ```
 3. Start the game, join a server that has the addon and enter `vrmod_start` in the console.
 
 Modules for Linux end in `.dll` too, that is right.

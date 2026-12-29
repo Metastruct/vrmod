@@ -20,8 +20,8 @@ if not exist "%SRCDIR%deps\openvr\openvr.h" (
 )
 
 REM The same version as deps\openvr\openvr.h
-for %%a in (win32 win64) do if not exist "%SRCDIR%deps\openvr\openvr_api_%%a.lib" (
-    curl -fL -o "%SRCDIR%deps\openvr\openvr_api_%%a.lib" https://github.com/ValveSoftware/openvr/raw/v2.15.6/lib/%%a/openvr_api.lib
+if not exist "%SRCDIR%deps\openvr\openvr_api_win64.lib" (
+    curl -fL -o "%SRCDIR%deps\openvr\openvr_api_win64.lib" https://github.com/ValveSoftware/openvr/raw/v2.15.6/lib/win64/openvr_api.lib
     if errorlevel 1 (
         echo ERROR: can't download the OpenVR library
         pause
@@ -55,18 +55,6 @@ if errorlevel 1 (
 )
 del vrmod.obj gmcl_vrmod_win64.exp gmcl_vrmod_win64.lib 2>nul
 echo x64 OK
-
-echo === Building x86 ===
-call "%VCVARS%" x86 >nul 2>&1
-cl %CFLAGS% %SRANIPAL% "%SRCDIR%src\vrmod.cpp" /link %LFLAGS% openvr_api_win32.lib /out:gmcl_vrmod_win32.dll
-if errorlevel 1 (
-    echo ERROR: x86 build failed
-    popd
-    pause
-    exit /b 1
-)
-del vrmod.obj gmcl_vrmod_win32.exp gmcl_vrmod_win32.lib 2>nul
-echo x86 OK
 
 popd
 

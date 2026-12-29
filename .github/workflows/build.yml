@@ -12,71 +12,44 @@ jobs:
 
       - name: Install dependencies
         run: |
-          sudo dpkg --add-architecture i386
           sudo apt-get update
-          sudo apt-get install -y gcc-multilib g++-multilib libgl-dev
+          sudo apt-get install -y libgl-dev
 
-      - name: Download OpenVR Linux libraries
+      # the same version as deps/openvr/openvr.h
+      - name: Download the OpenVR Linux library
         run: |
           set -e
-          mkdir -p deps/openvr/lib_linux32 deps/openvr/lib_linux64
-          wget -q --no-check-certificate -O deps/openvr/lib_linux32/libopenvr_api.so \
-            https://github.com/ValveSoftware/openvr/raw/823135df1783009cb468d0fc4190816254f7687d/lib/linux32/libopenvr_api.so
-          wget -q --no-check-certificate -O deps/openvr/lib_linux64/libopenvr_api.so \
-            https://github.com/ValveSoftware/openvr/raw/823135df1783009cb468d0fc4190816254f7687d/lib/linux64/libopenvr_api.so
-          echo "=== Downloaded OpenVR libs ==="
-          ls -la deps/openvr/lib_linux32/ deps/openvr/lib_linux64/
-          echo "=== Verify they are ELF shared objects (not HTML error pages) ==="
-          file deps/openvr/lib_linux32/libopenvr_api.so
-          file deps/openvr/lib_linux64/libopenvr_api.so
+          mkdir -p deps/openvr/lib_linux64
+          curl -sfL --retry 3 -o deps/openvr/lib_linux64/libopenvr_api.so https://github.com/ValveSoftware/openvr/raw/v2.15.6/bin/linux64/libopenvr_api.so
+          sha256sum -c <<'EOF'
+          cb68c5788b0ddab32c0402e58820956a489ef6cb99ecf2e1fa997533ead54475  deps/openvr/lib_linux64/libopenvr_api.so
+          EOF
 
-      - name: Build 32-bit Linux module
+      - name: Build
+        run: ./build.sh
+
+      - name: Verify the module
         run: |
-          g++ -fPIC -shared -m32 -O3 -I ./deps \
-            src/vrmod.cpp \
-            -o gmcl_vrmod_linux.dll \
-            -L ./deps/openvr/lib_linux32 -lopenvr_api -ldl \
-            -Wl,-rpath='$ORIGIN'
+          set -e
+          file build/gmcl_vrmod_linux64.dll
+          for n in gmod13_open gmod13_close; do nm -D build/gmcl_vrmod_linux64.dll | grep " T $n"; done
+          ldd build/gmcl_vrmod_linux64.dll
+          ! ldd build/gmcl_vrmod_linux64.dll | grep "not found"
 
-      - name: Build 64-bit Linux module
+      - name: Make the package
         run: |
-          g++ -fPIC -shared -m64 -O3 -I ./deps \
-            src/vrmod.cpp \
-            -o gmcl_vrmod_linux64.dll \
-            -L ./deps/openvr/lib_linux64 -lopenvr_api -ldl \
-            -Wl,-rpath='$ORIGIN'
+          set -e
+          mkdir -p out/garrysmod/lua/bin
+          cp build/gmcl_vrmod_linux64.dll build/libopenvr_api.so out/garrysmod/lua/bin/
+          cp LICENSE out/LICENSE_vrmod.txt
+          cp deps/openvr/LICENSE_openvr.txt out/
 
-      - name: Verify binaries
-        run: |
-          echo "=== File type ==="
-          file gmcl_vrmod_linux.dll gmcl_vrmod_linux64.dll
-          echo ""
-          echo "=== File sizes ==="
-          ls -la gmcl_vrmod_linux.dll gmcl_vrmod_linux64.dll
-          echo ""
-          echo "=== Exported symbols (must have gmod13_open and gmod13_close) ==="
-          echo "--- 32-bit ---"
-          nm -D gmcl_vrmod_linux.dll | grep -E "gmod13_open|gmod13_close"
-          echo "--- 64-bit ---"
-          nm -D gmcl_vrmod_linux64.dll | grep -E "gmod13_open|gmod13_close"
-          echo ""
-          echo "=== Dynamic dependencies ==="
-          echo "--- 32-bit ---"
-          ldd gmcl_vrmod_linux.dll || true
-          echo "--- 64-bit ---"
-          ldd gmcl_vrmod_linux64.dll || true
-          echo ""
-          echo "=== ELF header check (first 5 bytes) ==="
-          xxd -l 5 gmcl_vrmod_linux.dll
-          xxd -l 5 gmcl_vrmod_linux64.dll
-
-      - name: Upload artifacts
+      - name: Upload the package
         uses: actions/upload-artifact@v4
         with:
-          name: linux-modules
-          path: |
-            gmcl_vrmod_linux.dll
-            gmcl_vrmod_linux64.dll
+          name: vrmod-linux64
+          path: out
+          if-no-files-found: error
 
   windows:
     runs-on: windows-2022
@@ -86,20 +59,16 @@ jobs:
       - uses: actions/checkout@v4
 
       # the same version as deps/openvr/openvr.h
-      - name: Download OpenVR Windows libraries
+      - name: Download the OpenVR Windows library
         shell: bash
         run: |
           set -e
-          mkdir -p openvr/win32 openvr/win64
-          for a in win32 win64; do
-            curl -sfL --retry 3 -o openvr/$a/openvr_api.lib $OPENVR/lib/$a/openvr_api.lib
-            curl -sfL --retry 3 -o openvr/$a/openvr_api.dll $OPENVR/bin/$a/openvr_api.dll
-          done
+          mkdir -p openvr
+          curl -sfL --retry 3 -o openvr/openvr_api.lib $OPENVR/lib/win64/openvr_api.lib
+          curl -sfL --retry 3 -o openvr/openvr_api.dll $OPENVR/bin/win64/openvr_api.dll
           sha256sum -c <<'EOF'
-          9ec5921313d97eb88d7fb98371e31cc0eb73f792266f8ea4ef387031fe0d3a3d  openvr/win32/openvr_api.lib
-          a0bf57c5920f569e8d21ab3e5bc95bac4b73e2016217f8b5b93495a2a7197bbb  openvr/win64/openvr_api.lib
-          ab696e4f218a95b3e396bc310f9fe6485df48c99c0969762083212b1e1f025a6  openvr/win32/openvr_api.dll
-          bab8ac6ef64e68a9ca53315b0014d131088584b2efdfa6db511d67ec03cfcb4a  openvr/win64/openvr_api.dll
+          a0bf57c5920f569e8d21ab3e5bc95bac4b73e2016217f8b5b93495a2a7197bbb  openvr/openvr_api.lib
+          bab8ac6ef64e68a9ca53315b0014d131088584b2efdfa6db511d67ec03cfcb4a  openvr/openvr_api.dll
           EOF
 
       # without the SRanipal SDK (Vive eye and lip tracking), it can't be downloaded freely
@@ -107,20 +76,14 @@ jobs:
         shell: cmd
         run: |
           for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VS=%%i"
-          mkdir out\garrysmod\lua\bin out\bin\win64 obj\win32 obj\win64
-          setlocal
-          call "%VS%\VC\Auxiliary\Build\vcvarsall.bat" x86 || exit /b 1
-          cl -MT -nologo -Oi -O2 -W3 /wd4996 /EHsc /I deps src\vrmod.cpp /Foobj\win32\ /link -INCREMENTAL:NO -opt:ref d3d11.lib USER32.LIB openvr\win32\openvr_api.lib /DLL /implib:obj\win32\vrmod.lib /out:out\garrysmod\lua\bin\gmcl_vrmod_win32.dll || exit /b 1
-          endlocal
-          setlocal
+          mkdir out\garrysmod\lua\bin out\bin\win64 obj
           call "%VS%\VC\Auxiliary\Build\vcvarsall.bat" x64 || exit /b 1
-          cl -MT -nologo -Oi -O2 -W3 /wd4996 /EHsc /I deps src\vrmod.cpp /Foobj\win64\ /link -INCREMENTAL:NO -opt:ref d3d11.lib USER32.LIB openvr\win64\openvr_api.lib /DLL /implib:obj\win64\vrmod.lib /out:out\garrysmod\lua\bin\gmcl_vrmod_win64.dll || exit /b 1
-          copy openvr\win32\openvr_api.dll out\bin\ || exit /b 1
-          copy openvr\win64\openvr_api.dll out\bin\win64\ || exit /b 1
+          cl -MT -nologo -Oi -O2 -W3 /wd4996 /EHsc /I deps src\vrmod.cpp /Foobj\ /link -INCREMENTAL:NO -opt:ref d3d11.lib USER32.LIB openvr\openvr_api.lib /DLL /implib:obj\vrmod.lib /out:out\garrysmod\lua\bin\gmcl_vrmod_win64.dll || exit /b 1
+          copy openvr\openvr_api.dll out\bin\win64\ || exit /b 1
           copy LICENSE out\LICENSE_vrmod.txt || exit /b 1
           copy deps\openvr\LICENSE_openvr.txt out\ || exit /b 1
 
-      # Windows loads each one like the game would, and finds the two functions that the game calls
+      # Windows loads it like the game would, and finds the two functions that the game calls
       - name: Verify binaries
         shell: cmd
         run: |
@@ -131,12 +94,38 @@ jobs:
           >>check.ps1 echo if ($m -eq [IntPtr]::Zero) { Write-Host "$dll does not load, error $([Runtime.InteropServices.Marshal]::GetLastWin32Error())"; exit 1 }
           >>check.ps1 echo foreach ($n in 'gmod13_open', 'gmod13_close') { if ($k::GetProcAddress($m, $n) -eq [IntPtr]::Zero) { Write-Host "$dll has no $n"; exit 1 } }
           >>check.ps1 echo Write-Host "$dll loads, $([IntPtr]::Size * 8) bit, $((Get-Item $dll).Length) bytes"
-          %SystemRoot%\SysWOW64\WindowsPowerShell\v1.0\powershell.exe -NoProfile -ExecutionPolicy Bypass -File check.ps1 out\garrysmod\lua\bin\gmcl_vrmod_win32.dll out\bin || exit /b 1
           %SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe -NoProfile -ExecutionPolicy Bypass -File check.ps1 out\garrysmod\lua\bin\gmcl_vrmod_win64.dll out\bin\win64 || exit /b 1
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: windows-modules
+          name: vrmod-windows
           path: out
           if-no-files-found: error
+
+  # Pushing a tag makes a release with the packages, which can be downloaded without a login
+  release:
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: [linux, windows]
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: packages
+
+      - name: Make the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -e
+          cd packages
+          for p in vrmod-windows vrmod-linux64; do
+            (cd $p && zip -qr ../$p.zip .)
+          done
+          gh release create "$TAG" --verify-tag --title "VRMod module $TAG" \
+            --notes "Experimental. Close the game and unpack the file for your system into the GarrysMod folder. Only for the 64-bit game (beta branch x86-64). The addon is at https://github.com/Metastruct/vrmod-addon" \
+            vrmod-windows.zip vrmod-linux64.zip

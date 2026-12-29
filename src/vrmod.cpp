@@ -1,3 +1,6 @@
+// VRMod module, an altered version of the original by Catse. Based on the semiofficial module by Pescorr, changed by Metastruct.
+// Licence: see LICENSE
+
 #include <gmod/Interface.h>
 #include <openvr/openvr.h>
 #include <stdio.h>

@@ -19,6 +19,39 @@ The binary module that VRMod needs to connect Garry's Mod to your headset. **You
 The [Metastruct](https://metastruct.net) servers use VRMod, so we keep a version that works with them and with the current game.
 Neither the module nor our addon is on the Steam Workshop. For now they are maintained for Metastruct, and other servers may need changes.
 
+## Usage
+
+You need the module and the addon first, see [Download](#download).
+
+1. Turn on the headset and controllers and start SteamVR.
+2. Start Garry's Mod from Steam as usual, on the desktop.
+3. Join a server that has the addon.
+4. Open the console, enter `vrmod_start`, then close the console and all menus. VR starts when they are closed.
+   Until then the headset doesn't show the game.
+5. `vrmod_stop` (older versions: `vrmod_exit`) leaves VR again. `vrmod` opens the settings.
+
+The buttons and menus are explained in [Controls and menus](https://github.com/Metastruct/vrmod-addon/blob/experimental/CONTROLS.md).
+
+### Linux with Monado
+
+[Monado](https://vronlinux.org/docs/fossvr/monado/) replaces SteamVR and has less lag: with our Valve Index, turning the head lagged noticeably in SteamVR and not in Monado.
+Games made for SteamVR also need [xrizer](https://vronlinux.org/docs/fossvr/xrizer/) to run on it. The [guide on vronlinux.org](https://vronlinux.org/docs/fossvr/) explains how to set up both and which headsets work.
+
+1. Close SteamVR.
+2. **Turn on the headset, controllers and trackers, then start Monado**, for example with Start in [Envision](https://vronlinux.org/docs/fossvr/envision/).
+   Monado only finds what is on when it starts.
+3. Tell the game to use Monado and xrizer. In Steam, right click on the game, Properties, Launch Options:
+   ```
+   VR_OVERRIDE=/path/to/xrizer PRESSURE_VESSEL_IMPORT_OPENXR_1_RUNTIMES=1 PRESSURE_VESSEL_FILESYSTEMS_RW=$XDG_RUNTIME_DIR/monado_comp_ipc %command%
+   ```
+   Put the folder of your xrizer there. It has to be in your home folder. Remove the line again to use SteamVR.
+   We start the game with a script that sets the same things, and have not tried this line in Steam.
+   If VR doesn't start, see the guides for [Monado](https://vronlinux.org/docs/fossvr/monado/#steam-and-openvr-apps) and [xrizer](https://github.com/Supreeeme/xrizer#steam-linux-runtime).
+4. Start the game from Steam and continue with joining a server, as above.
+
+Enter `vrmod_stop` (older versions: `vrmod_exit`) before you stop Monado, otherwise the game crashes. That happens in xrizer, not in VRMod.
+After starting Monado again, or to add a controller you turned on later, stop the game, start Monado again, then the game.
+
 ## Download
 
 **Only for the 64-bit game:** choose the beta branch `x86-64` in Steam (right click on the game, Properties, Betas).
@@ -46,13 +79,7 @@ The 32-bit game is not supported. It can't use enough memory for VR, and nobody 
    /home/YOURNAME/.local/share/Steam/steamapps/common/GarrysMod/garrysmod/lua/bin/gmcl_vrmod_linux64.dll
    /home/YOURNAME/.local/share/Steam/steamapps/common/GarrysMod/garrysmod/lua/bin/libopenvr_api.so
    ```
-3. Start the game, join a server that has the addon and enter `vrmod_start` in the console.
-   The buttons and menus are explained in [Controls and menus](https://github.com/Metastruct/vrmod-addon/blob/experimental/CONTROLS.md).
-
-> [!TIP]
-> **On Linux, use [Monado](https://vronlinux.org/docs/fossvr/monado/) instead of SteamVR for the lowest lag.** It is a free replacement for SteamVR, and [xrizer](https://vronlinux.org/docs/fossvr/xrizer/) lets
-> Garry's Mod run on it. With our Valve Index, turning the head lagged noticeably in SteamVR and not in Monado.
-> The guide [on vronlinux.org](https://vronlinux.org/docs/fossvr/) explains how to set it up and which headsets work.
+3. Start VR as described under [Usage](#usage).
 
 Modules for Linux end in `.dll` too, that is right.
 The builds do not support Vive eye and lip tracking (SRanipal), its SDK can't be downloaded freely.

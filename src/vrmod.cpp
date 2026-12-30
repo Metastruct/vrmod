@@ -892,6 +892,7 @@ LUA_FUNCTION(GetActions) {
             // IVRInput_007+ added the eSummaryType parameter. The pre-parameter behaviour was
             // animation derived, so FromAnimation preserves it. Switch to VRSummaryType_FromDevice
             // (lower latency, raw values) if finger curls feel unresponsive.
+            memset(&skeletalSummaryData, 0, sizeof(skeletalSummaryData)); // stays untouched on an error
             g_pInput->GetSkeletalSummaryData(g_actions[i].handle, vr::VRSummaryType_FromAnimation, &skeletalSummaryData);
             LUA->ReferencePush(g_actions[i].luaRefs[0]);
             LUA->ReferencePush(g_actions[i].luaRefs[1]);

@@ -1,0 +1,209 @@
+#!/bin/bash
+# Garry's Mod in VR on Linux without SteamVR: with Monado, and xrizer in SteamVR's place.
+#
+# In Steam: right click on Garry's Mod, Properties, Launch Options (with the path of this file):
+#   bash "/home/YOURNAME/.local/share/Steam/steamapps/common/GarrysMod/gmod-monado" %command%
+# Then turn on the headset and controllers, start Monado (for example with Envision) and start the game in Steam.
+#
+# It doesn't work with Steam from Flatpak. It checks that Monado runs and has both controllers, finds xrizer, and tells the game to use them.
+# Settings, in front of "bash" in the launch options:
+#   CONTROLLERS=1                 how many controllers there must be, 0: don't check
+#   XRIZER=/path/to/xrizer        the folder with bin/linux64/vrclient.so in it, if it is not found
+#   MONADO=/path/monado-service   start this if Monado is not running, and stop it after the game
+#   GMOD_VR=0                     start the game as usual, for example to use SteamVR
+
+[ $# -gt 0 ] || { sed -n '2,/^$/s/^# \{0,1\}//p' "$0"; exit 1; }
+[ "$GMOD_VR" = 0 ] && exec "$@"
+
+# Steam's libraries are for the game, the programs of the system don't work with them
+game_libs=$LD_LIBRARY_PATH game_preload=$LD_PRELOAD
+unset LD_LIBRARY_PATH LD_PRELOAD
+need=${CONTROLLERS:-2}
+run=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
+cache=${XDG_CACHE_HOME:-$HOME/.cache}/gmod-monado
+started=
+
+stop_monado() {
+	[ -n "$started" ] || return
+	kill -TERM "$started" 2>/dev/null # not INT, older versions ignore that when a script started them
+	for i in $(seq 20); do kill -0 "$started" 2>/dev/null || break; sleep 0.5; done
+	started=
+}
+quit() { stop_monado; exit 1; }
+
+# ask "text" "button that goes on anyway, or nothing": 0 try again, 1 go on anyway. Cancel ends the script.
+ask() {
+	echo "gmod-monado: $1" >&2
+	local answer
+	if command -v kdialog >/dev/null; then
+		if [ -n "$2" ]; then
+			kdialog --title "Garry's Mod VR" --yes-label "Try again" --no-label "$2" --cancel-label "Cancel" --warningyesnocancel "$1"
+		else
+			kdialog --title "Garry's Mod VR" --continue-label "Try again" --cancel-label "Cancel" --warningcontinuecancel "$1"
+		fi
+		case $? in 0) return 0;; 1) [ -n "$2" ] && return 1;; esac
+	elif command -v zenity >/dev/null; then
+		answer=$(zenity --question --no-markup --title="Garry's Mod VR" --text="$1" --ok-label="Try again" --cancel-label="Cancel" ${2:+--extra-button="$2"}) && return 0
+		[ -n "$2" ] && [ "$answer" = "$2" ] && return 1
+	else
+		command -v notify-send >/dev/null && notify-send "Garry's Mod VR" "$1"
+	fi
+	quit
+}
+
+# The process that is Monado. Its name is cut off after 15 characters
+monado_pid() { pgrep -u "$(id -u)" -xo monado-service; }
+
+# The folder Monado is installed in
+monado_prefix() {
+	local pid exe
+	pid=$(monado_pid); [ -n "$pid" ] || return
+	# With setcap (Envision offers that) the link can't be read, but the command line can
+	exe=$(readlink -f "/proc/$pid/exe" 2>/dev/null) || { IFS= read -r -d '' exe <"/proc/$pid/cmdline"; } 2>/dev/null
+	case $exe in /*) dirname "$(dirname "$exe")";; esac
+}
+
+# How many hands Monado has. Nothing if it can't be asked
+controllers() {
+	command -v python3 >/dev/null || return
+	timeout 20 python3 - "$(monado_prefix)" 2>/dev/null <<'EOP'
+import ctypes, glob, sys
+libs = []
+if sys.argv[1]:
+    for folder in ("lib", "lib64", "lib/*"):
+        libs += sorted(glob.glob(sys.argv[1] + "/" + folder + "/libmonado.so*"))
+for name in libs + ["libmonado.so", "libmonado.so.25"]:
+    try:
+        lib = ctypes.CDLL(name)
+        lib.mnd_root_get_device_from_role
+        break
+    except (OSError, AttributeError):
+        pass
+else:
+    sys.exit(1)
+root = ctypes.c_void_p()
+if lib.mnd_root_create(ctypes.byref(root)) != 0:
+    sys.exit(1)
+found = 0
+for role in (b"left", b"right"):
+    device = ctypes.c_int32(-1)
+    if lib.mnd_root_get_device_from_role(root, role, ctypes.byref(device)) != 0:
+        sys.exit(1)
+    found += device.value >= 0
+print(found)
+EOP
+}
+
+while pgrep -u "$(id -u)" -x vrserver >/dev/null; do
+	ask "SteamVR is running. Monado can't use the headset at the same time.
+
+Close SteamVR, then choose Try again." ""
+done
+
+# Monado is running, or systemd starts it when something connects to it
+monado_ready() {
+	[ -n "$(monado_pid)" ] && [ -S "$run/monado_comp_ipc" ] && return
+	systemctl --user is-active --quiet monado.socket 2>/dev/null
+}
+start_monado() {
+	[ -n "$MONADO" ] && ! monado_ready || return
+	mkdir -p "$cache"
+	[ -n "$(monado_pid)" ] || rm -f "$run/monado_comp_ipc" # left behind by one that crashed
+	# These are for headsets with SteamVR's base stations. Everything set in the launch options counts for Monado too
+	STEAMVR_LH_ENABLE=${STEAMVR_LH_ENABLE:-true} LH_DISCOVER_WAIT_MS=${LH_DISCOVER_WAIT_MS:-8000} \
+		XRT_COMPOSITOR_COMPUTE=${XRT_COMPOSITOR_COMPUTE:-1} XRT_NO_STDIN=1 setsid "$MONADO" >"$cache/monado.log" 2>&1 &
+	started=$!
+	trap quit TERM INT HUP
+	for i in $(seq 60); do monado_ready && break; kill -0 "$started" 2>/dev/null || break; sleep 0.5; done
+	monado_ready || stop_monado
+}
+start_monado
+while ! monado_ready; do
+	if [ -n "$MONADO" ]; then ask "Monado did not start. Is the headset on?
+
+Its messages are in $cache/monado.log" ""
+	else ask "Monado is not running.
+
+Turn on the headset and both controllers, start Monado (in Envision: Start), then choose Try again." ""; fi
+	start_monado
+done
+while [ "$need" -gt 0 ]; do
+	found=$(controllers)
+	[ "${found:-$need}" -ge "$need" ] && break
+	if [ -n "$started" ]; then how="Turn them on, wait until their light is green, then choose Try again."
+	else how="Turn them on, stop Monado and start it again (in Envision: Stop, then Start), then choose Try again."; fi
+	ask "Monado found $found of $need controllers. It does not notice controllers that are turned on later.
+
+$how" "Start anyway" || break
+	if [ -n "$started" ]; then stop_monado; start_monado; fi
+	while ! monado_ready; do ask "Monado is not running. Start it, then choose Try again." ""; start_monado; done
+done
+
+# xrizer: what is set, then where people have it. It is needed inside Steam's container, where /usr is another one
+is_xrizer() { [ -e "$1/bin/linux64/vrclient.so" ]; }
+xrizer=${XRIZER:-$VR_OVERRIDE}
+if [ -z "$xrizer" ]; then
+	here=$(cd "$(dirname "$0")" && pwd)
+	for d in "$here/xrizer" "$HOME/.local/share/envision/ovr_comp/target/release" "$HOME/.local/share/xrizer" "$HOME/xrizer" \
+		/usr/lib/xrizer /usr/lib64/xrizer/runtime /usr/lib64/xrizer /opt/xrizer; do
+		if is_xrizer "$d"; then xrizer=$d; break; fi
+	done
+fi
+until is_xrizer "$xrizer" || is_xrizer "${xrizer#/run/host}"; do
+	ask "xrizer was not found${xrizer:+ in $xrizer}. The game needs it to use Monado.
+
+Download it from https://github.com/Supreeeme/xrizer and unpack it to $HOME/.local/share/xrizer, so that there is
+$HOME/.local/share/xrizer/bin/linux64/vrclient.so" ""
+	is_xrizer "$HOME/.local/share/xrizer" && xrizer=$HOME/.local/share/xrizer
+done
+library=$xrizer/bin/linux64/vrclient.so; [ -e "$library" ] || library=${library#/run/host}
+case $xrizer in /usr/*) xrizer=/run/host$xrizer;; esac
+export VR_OVERRIDE=$xrizer
+# The game's OpenVR library also wants the file that SteamVR writes when it runs for the first time
+if [ -z "$VR_PATHREG_OVERRIDE" ] && [ ! -e "${XDG_CONFIG_HOME:-$HOME/.config}/openvr/openvrpaths.vrpath" ]; then
+	mkdir -p "$cache"; printf '{"version":1,"runtime":["%s"]}\n' "$xrizer" >"$cache/openvrpaths.vrpath"
+	export VR_PATHREG_OVERRIDE=$cache/openvrpaths.vrpath
+fi
+
+# Which OpenXR runtime: the running Monado's own file. Steam takes one from /usr into its container, but elsewhere
+if [ -z "$XR_RUNTIME_JSON" ]; then
+	for json in "$(monado_prefix)/share/openxr/1/openxr_monado.json" /usr/share/openxr/1/openxr_monado.json /usr/local/share/openxr/1/openxr_monado.json; do
+		if [ -e "$json" ]; then export XR_RUNTIME_JSON=$json; break; fi
+	done
+fi
+export PRESSURE_VESSEL_IMPORT_OPENXR_1_RUNTIMES=1
+export PRESSURE_VESSEL_FILESYSTEMS_RW=${PRESSURE_VESSEL_FILESYSTEMS_RW:+$PRESSURE_VESSEL_FILESYSTEMS_RW:}$run/monado_comp_ipc
+# xrizer can be on another drive, or be a link to one
+for d in "$xrizer" "$(dirname "$(readlink -f "$library")")"; do
+	case $d in /usr/*|/run/host/*) ;; *) PRESSURE_VESSEL_FILESYSTEMS_RW+=:$d;; esac
+done
+
+# An xrizer that was built with Envision needs the system's OpenXR loader, and Steam's container has none: add a copy
+libs=
+if grep -q 'libopenxr_loader\.so\.1' "$library"; then
+	loader=$(PATH=$PATH:/sbin:/usr/sbin ldconfig -p 2>/dev/null | awk '/libopenxr_loader\.so\.1 .*x86-64/{ print $NF; exit }')
+	if [ -n "$loader" ]; then
+		libs=$cache/lib; mkdir -p "$libs"
+		for f in "$loader" $(ldd "$loader" | awk '/libjsoncpp|libstdc\+\+/{ print $3 }'); do cp -Lf "$f" "$libs/"; done
+	else echo "gmod-monado: this xrizer needs libopenxr_loader.so.1, which is not installed. VR may not start." >&2; fi
+fi
+
+# Some things can only be set inside the container, so put a small command in front of the game's hl2.sh.
+# A runtime file that does not exist there is one from /usr. Without the setting the game finds Steam's copy of it
+inside='[ -e "$XR_RUNTIME_JSON" ] || unset XR_RUNTIME_JSON
+[ "$0" = - ] || export LD_LIBRARY_PATH="$0${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+exec "$@"'
+command=()
+for a in "$@"; do
+	case $a in */hl2.sh) command+=(/bin/sh -c "$inside" "${libs:--}");; esac
+	command+=("$a")
+done
+
+[ -n "$game_libs" ] && export LD_LIBRARY_PATH=$game_libs
+[ -n "$game_preload" ] && export LD_PRELOAD=$game_preload
+[ -n "$started" ] || exec "${command[@]}"
+trap : TERM INT HUP # stay until the game has ended, to stop Monado after it
+"${command[@]}"; code=$?
+unset LD_LIBRARY_PATH LD_PRELOAD
+stop_monado
+exit $code

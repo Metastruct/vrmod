@@ -41,6 +41,8 @@ jobs:
           set -e
           mkdir -p out/garrysmod/lua/bin
           cp build/gmcl_vrmod_linux64.dll build/libopenvr_api.so out/garrysmod/lua/bin/
+          bash -n linux/gmod-monado
+          cp linux/gmod-monado out/
           cp LICENSE out/LICENSE_vrmod.txt
           cp deps/openvr/LICENSE_openvr.txt out/
 
@@ -123,6 +125,7 @@ jobs:
         run: |
           set -e
           cd packages
+          chmod +x vrmod-linux64/gmod-monado # the artifacts lose this
           for p in vrmod-windows vrmod-linux64; do
             (cd $p && zip -qr ../$p.zip .)
           done

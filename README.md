@@ -39,9 +39,13 @@ The buttons and menus are explained in [Controls and menus](https://github.com/M
 **Set it up once:**
 
 1. Install [Envision](https://vronlinux.org/docs/fossvr/envision/) and let it build Monado and xrizer.
-2. Install [WayVR](https://github.com/wayvr-org/wayvr) and turn it on in Envision: Preferences, [Plugins](https://vronlinux.org/docs/fossvr/envision/#plugins). It then starts together with Monado.
+2. Install [WayVR](https://github.com/wayvr-org/wayvr) and turn it on in Envision: Preferences, [Plugins](https://vronlinux.org/docs/fossvr/envision/#plugins). Close the preferences to save it.
+   It then starts together with Monado.
    You need it to get the sound into the headset, and it shows your desktop in VR.
    If you downloaded it as an AppImage, it needs [a few more steps](https://vronlinux.org/docs/fossvr/envision/#plugins-via-appimages) to be in that list.
+
+   ![Envision's preferences, page Plugins, with WayVR turned on](images/envision-wayvr.png)
+
 3. In Steam, right click on Garry's Mod, Properties, Launch Options. Enter this, with your own path:
    ```
    bash "/home/YOURNAME/.local/share/Steam/steamapps/common/GarrysMod/gmod-monado" %command%

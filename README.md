@@ -35,31 +35,29 @@ The buttons and menus are explained in [Controls and menus](https://github.com/M
 ### Linux with Monado
 
 [Monado](https://vronlinux.org/docs/fossvr/monado/) replaces SteamVR and has less lag: with our Valve Index, turning the head lagged noticeably in SteamVR and not in Monado.
-Games made for SteamVR also need [xrizer](https://vronlinux.org/docs/fossvr/xrizer/) to run on it. The [guide on vronlinux.org](https://vronlinux.org/docs/fossvr/) explains how to set up both and which headsets work.
 
-**Once:**
+**Set it up once:**
 
-1. Install Monado. The usual way is [Envision](https://vronlinux.org/docs/fossvr/envision/).
-2. Get [xrizer](https://github.com/Supreeeme/xrizer#download--usage). If Envision didn't build it for you, unpack it to `~/.local/share/xrizer`.
+1. Install [Envision](https://vronlinux.org/docs/fossvr/envision/) and let it build Monado and xrizer.
+2. Install [WayVR](https://github.com/wayvr-org/wayvr) and turn it on in Envision: Preferences, [Plugins](https://vronlinux.org/docs/fossvr/envision/#plugins). It then starts together with Monado.
+   You need it to get the sound into the headset, and it shows your desktop in VR.
+   If you downloaded it as an AppImage, it needs [a few more steps](https://vronlinux.org/docs/fossvr/envision/#plugins-via-appimages) to be in that list.
 3. In Steam, right click on Garry's Mod, Properties, Launch Options. Enter this, with your own path:
    ```
    bash "/home/YOURNAME/.local/share/Steam/steamapps/common/GarrysMod/gmod-monado" %command%
    ```
-   `gmod-monado` comes with the Linux download below. It tells the game to use Monado and xrizer, and asks what to do if something is missing.
-4. To see your desktop in VR, add [WayVR](https://vronlinux.org/docs/fossvr/wayvr/). Envision can start it together with Monado: Preferences, [Plugins](https://vronlinux.org/docs/fossvr/envision/#plugins).
 
 **Every time:**
 
-1. Close SteamVR.
-2. **Turn on the headset, both controllers and the trackers first**, then start Monado, in Envision with Start. It only finds what is on when it starts.
-3. Start the game from Steam, join a server and enter `vrmod_start`, as above.
-4. When you are done, enter `vrmod_stop` (older versions: `vrmod_exit`) before you stop Monado. Otherwise the game crashes, which happens in xrizer, not in VRMod.
+1. Close SteamVR. **Turn on the headset, controllers and trackers**, then press Start in Envision. Monado only finds what is on when it starts.
+2. If WayVR asks on the desktop which screen to share, choose one.
+3. In VR, look at the back of your left hand, there is WayVR's watch. Open its dashboard, then the sound settings, and press **Auto-switch to VR audio**.
+   It doesn't know every headset, for example not the HTC Vive. Then choose the output there yourself.
+4. Start the game from Steam, join a server and enter `vrmod_start`.
+5. When you are done, enter `vrmod_stop` before you stop Monado, otherwise the game crashes.
 
-If you stop Monado, start the game again too. For fewer than two controllers, put `CONTROLLERS=1` (or `0`) in front of `bash`.
-To use SteamVR again, put `GMOD_VR=0` there. The other settings are explained at the top of the file.
-
-> [!NOTE]
-> `gmod-monado` is new. We tried its parts, but not yet a whole game started from Steam with it. It doesn't work with Steam from Flatpak.
+If something is missing, a window tells you what to do. `gmod-monado` has a few settings, they are explained at the top of the file.
+We have only tried it with a Valve Index and an NVIDIA graphics card. It doesn't work with Steam from Flatpak.
 
 ## Download
 
